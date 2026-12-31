@@ -96,16 +96,24 @@ jobs:
       - name: Run Rust protocol & DSP unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build macOS App Bundle & DMG (Apple Silicon)
-        run: npx tauri build --bundles app,dmg
+      - name: Build macOS App Bundle (Apple Silicon)
+        # Tauri's built-in DMG bundler (bundle_dmg.sh) breaks on newer macOS hdiutil output,
+        # so we only bundle the .app here and package ZIP + DMG ourselves below.
+        run: npx tauri build --bundles app
 
-      - name: Collect release binaries
+      - name: Package ZIP and DMG
         shell: bash
         run: |
           mkdir -p release-assets
-          ditto -c -k --keepParent "src-tauri/target/release/bundle/macos/Edifier Studio.app" \
-            "release-assets/EdifierStudio-macOS-arm64.app.zip"
-          cp src-tauri/target/release/bundle/dmg/*.dmg release-assets/
+          APP="src-tauri/target/release/bundle/macos/Edifier Studio.app"
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          ditto -c -k --keepParent "$APP" "release-assets/EdifierStudio-macOS-arm64.app.zip"
+          STAGE=$(mktemp -d)
+          cp -R "$APP" "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "Edifier Studio" -srcfolder "$STAGE" -ov -format UDZO \
+            "release-assets/EdifierStudio_${VERSION}_aarch64.dmg"
+          rm -rf "$STAGE"
           ls -lh release-assets
 
       - name: Upload macOS Build Artifacts

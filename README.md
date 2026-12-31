@@ -100,7 +100,7 @@ Edifier Studio 采用 **Transport 抽象层 (`UsbHid` / 预留 `BleGatt`) + 声�
 ### 方式一：GitHub Actions 云端自动构建（推荐，无需本地装 Rust/Node）
 - 每次推送到 `main` 分支，GitHub Actions 会自动运行 TypeScript 检查、Rust 协议与 DSP 单元测试，并在 **Actions** 产出：
   - Windows：`EdifierStudio-Windows-x64` → `EdifierStudio-Portable-x64.exe`（All-in-One 便携单文件版）、`Edifier Studio_*_x64-setup.exe`（NSIS 安装包）
-  - macOS（Apple Silicon）：`EdifierStudio-macOS-arm64` → `EdifierStudio-macOS-arm64.app.zip`、`Edifier Studio_*_aarch64.dmg`
+  - macOS（Apple Silicon）：`EdifierStudio-macOS-arm64` → `EdifierStudio-macOS-arm64.app.zip`、`EdifierStudio_<version>_aarch64.dmg`
 - 推送 `v*` 标签（如 `git tag v1.0.0 && git push --tags`）会自动创建 GitHub Release 并附带上述二进制文件。
 
 ### 方式二：本地构建
@@ -110,7 +110,7 @@ npm install
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 npx tauri build                          # Windows
-npx tauri build --bundles app,dmg        # macOS (.app + .dmg)
+npx tauri build --bundles app            # macOS (.app；DMG 打包见 docs/MACOS.md)
 ```
 
 ---

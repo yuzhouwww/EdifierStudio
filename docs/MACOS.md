@@ -33,10 +33,22 @@ Edifier Studio 的核心是 USB HID 协议直连音箱，这部分与操作系�
 npm install
 npm run build                 # 前端类型检查 + 打包
 cargo test --manifest-path src-tauri/Cargo.toml
-npx tauri build --bundles app,dmg
+npx tauri build --bundles app
 ```
 
-产物位于 `src-tauri/target/release/bundle/macos/Edifier Studio.app` 与 `bundle/dmg/*.dmg`。
+产物位于 `src-tauri/target/release/bundle/macos/Edifier Studio.app`（约 5 MB，Apple Silicon）。
+
+> 注：`npx tauri build --bundles app,dmg` 内置的 `bundle_dmg.sh` 依赖旧版 `hdiutil` 输出格式，在最新 macOS 上会因 grep 正则不匹配而失败。DMG 请用下面方式手动打包（CI 也采用同样做法）：
+>
+> ```bash
+> VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+> STAGE=$(mktemp -d)
+> cp -R "src-tauri/target/release/bundle/macos/Edifier Studio.app" "$STAGE/"
+> ln -s /Applications "$STAGE/Applications"
+> hdiutil create -volname "Edifier Studio" -srcfolder "$STAGE" -ov -format UDZO \
+>   "src-tauri/target/release/bundle/dmg/EdifierStudio_${VERSION}_aarch64.dmg"
+> rm -rf "$STAGE"
+> ```
 
 macOS 专属配置在 `src-tauri/tauri.macos.conf.json`（Tauri 会按平台自动合并）：
 - 窗口使用 `titleBarStyle: "Overlay"` + `hiddenTitle: true`，保留原生红黄绿交通灯，前端 `TitleBar` 仅预留 78px 左侧空间并负责拖拽；
