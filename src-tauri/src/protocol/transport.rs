@@ -64,6 +64,7 @@ pub fn scan_usb_hid(registry: &ProfileRegistry) -> Vec<DiscoveredDevice> {
 }
 
 /// Minimum MCU pacing gap for commands that commit to flash / DSP vs fast queries.
+#[cfg(target_os = "windows")]
 fn command_pacing_ms(cmd: u8) -> u64 {
     match cmd {
         0x44 | 0xC4 | 0x62 | 0xBC | 0x87 | 0xD1 | 0xD2 | 0xD6 => 32,

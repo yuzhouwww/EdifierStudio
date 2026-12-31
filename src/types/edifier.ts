@@ -279,7 +279,31 @@ export interface RhythmTelemetry {
 export interface AmbilightTelemetry {
   rgb: [number, number, number];
   active?: boolean;
+  /** Platform hint, e.g. macOS Screen Recording permission missing */
+  status?: string | null;
 }
+
+export interface PlatformInfo {
+  os: string;
+  supports_pc_dsp: boolean;
+  supports_music_rhythm: boolean;
+  supports_ambilight: boolean;
+  supports_media_color: boolean;
+  supports_usb_restart: boolean;
+}
+
+export const DEFAULT_PLATFORM_INFO: PlatformInfo = {
+  os: "windows",
+  supports_pc_dsp: true,
+  supports_music_rhythm: true,
+  supports_ambilight: true,
+  supports_media_color: true,
+  supports_usb_restart: true,
+};
+
+/** True on macOS (used for immediate title bar layout before the backend platform info arrives). */
+export const IS_MAC_UA =
+  typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
 
 export interface MediaColorTelemetry {
   primary_rgb: [number, number, number];

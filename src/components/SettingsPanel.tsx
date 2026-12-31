@@ -12,11 +12,13 @@ import {
 import type {
   DeviceProfile,
   FeatureToggles,
+  PlatformInfo,
   ServiceRuntimeStatus,
 } from "../types/edifier";
 import { SectionTitle, WinSettingsCard, WinToggle } from "./WinUI";
 
 interface SettingsPanelProps {
+  platform: PlatformInfo;
   toggles: FeatureToggles;
   runtime: ServiceRuntimeStatus;
   profiles: DeviceProfile[];
@@ -26,6 +28,7 @@ interface SettingsPanelProps {
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  platform,
   toggles,
   runtime,
   profiles,
@@ -33,6 +36,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onToggleFeature,
   onConnectProfile,
 }) => {
+  const isMac = platform.os === "macos";
   return (
     <div className="space-y-4">
       <div className="pb-1">
@@ -48,7 +52,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         <WinSettingsCard
           icon={<Power className="w-4 h-4" />}
           title="开机自动启动"
-          description="登录 Windows 时静默启动到系统托盘，不弹出主窗口"
+          description={
+            isMac
+              ? "登录 macOS 时静默启动到菜单栏，不弹出主窗口"
+              : "登录 Windows 时静默启动到系统托盘，不弹出主窗口"
+          }
           action={
             <WinToggle
               checked={toggles.autostart}
@@ -61,7 +69,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         <WinSettingsCard
           icon={<Minimize2 className="w-4 h-4" />}
           title="关闭窗口时最小化到系统托盘"
-          description="开启后点击关闭按钮会保留在托盘运行；关闭此项则直接退出程序"
+          description={
+            isMac
+              ? "开启后点击关闭按钮会隐藏窗口并保留在菜单栏运行；关闭此项则直接退出程序"
+              : "开启后点击关闭按钮会保留在托盘运行；关闭此项则直接退出程序"
+          }
           action={
             <WinToggle
               checked={toggles.minimize_to_tray}
@@ -74,7 +86,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         <WinSettingsCard
           icon={<Keyboard className="w-4 h-4" />}
           title="全局快捷键"
-          description="在任意窗口使用 Ctrl + Alt + ↑ / ↓ / I 调节音量与输入源"
+          description={
+            isMac
+              ? "在任意应用使用 ⌘ + ⌥ + ↑ / ↓ / I 调节音量与输入源"
+              : "在任意窗口使用 Ctrl + Alt + ↑ / ↓ / I 调节音量与输入源"
+          }
           action={
             <WinToggle
               checked={toggles.global_shortcuts}
@@ -182,7 +198,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             自定义型号配置目录
           </span>
           <span className="font-mono text-white/70 select-text">
-            {customProfilesDir || "%APPDATA%\\EdifierStudio\\profiles"}
+            {customProfilesDir ||
+              (isMac
+                ? "~/Library/Application Support/EdifierStudio/profiles"
+                : "%APPDATA%\\EdifierStudio\\profiles")}
           </span>
         </div>
       </div>

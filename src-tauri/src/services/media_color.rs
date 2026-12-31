@@ -251,7 +251,7 @@ pub fn extract_cover_theme_colors(rgba: &[u8], sat_boost: f32) -> Option<([u8; 3
     None
 }
 
-/// Lists all currently active Windows SMTC media sessions on a clean MTA worker thread.
+/// Lists all currently active media sessions on a clean worker thread.
 pub fn list_active_sessions() -> Vec<MediaSessionInfo> {
     #[cfg(target_os = "windows")]
     {
@@ -259,7 +259,11 @@ pub fn list_active_sessions() -> Vec<MediaSessionInfo> {
             .join()
             .unwrap_or_default()
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        list_active_sessions_macos()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Vec::new()
     }
@@ -386,7 +390,11 @@ pub fn run_watcher_loop(
     {
         run_windows_smtc_loop(stop, config, shared, app);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        run_macos_now_playing_loop(stop, config, shared, app);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = (stop, config, shared, app);
     }
@@ -578,6 +586,446 @@ fn run_windows_smtc_loop(
         unsafe {
             CoUninitialize();
         }
+    }
+}
+
+// ======================= macOS MediaRemote (Now Playing) =======================
+
+#[cfg(target_os = "macos")]
+mod mac_media {
+    use super::*;
+    use block2::RcBlock;
+    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    use std::sync::mpsc;
+    use std::sync::OnceLock;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFDictionaryGetValue(the_dict: *const c_void, key: *const c_void) -> *const c_void;
+        fn CFStringCreateWithCString(
+            alloc: *const c_void,
+            c_str: *const c_char,
+            encoding: u32,
+        ) -> *const c_void;
+        fn CFStringGetLength(the_string: *const c_void) -> isize;
+        fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
+        fn CFStringGetCString(
+            the_string: *const c_void,
+            buffer: *mut c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> u8;
+        fn CFDataGetLength(the_data: *const c_void) -> isize;
+        fn CFDataGetBytePtr(the_data: *const c_void) -> *const u8;
+        fn CFNumberGetValue(number: *const c_void, the_type: c_int, value_ptr: *mut c_void) -> u8;
+        fn CFGetTypeID(cf: *const c_void) -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFDataGetTypeID() -> usize;
+        fn CFNumberGetTypeID() -> usize;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    #[link(name = "System")]
+    extern "C" {
+        fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dispatch_queue_create(label: *const c_char, attr: *mut c_void) -> *mut c_void;
+    }
+
+    const RTLD_NOW: c_int = 2;
+    const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const CF_NUMBER_FLOAT64: c_int = 6;
+
+    /// Every MediaRemote callback has the ABI shape `(dispatch_queue_t, block) -> void`.
+    type MediaRemoteCall = unsafe extern "C" fn(*mut c_void, *mut c_void);
+
+    struct MediaRemote {
+        get_info: MediaRemoteCall,
+        is_playing: MediaRemoteCall,
+        get_pid: MediaRemoteCall,
+        queue: *mut c_void,
+    }
+
+    // SAFETY: the dispatch queue and dlsym'd function pointers are process-global and thread-safe.
+    unsafe impl Send for MediaRemote {}
+    unsafe impl Sync for MediaRemote {}
+
+    fn api() -> Option<&'static MediaRemote> {
+        static API: OnceLock<Option<MediaRemote>> = OnceLock::new();
+        API.get_or_init(|| unsafe {
+            let framework = CStr::from_bytes_with_nul_unchecked(
+                b"/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote\0",
+            );
+            let handle = dlopen(framework.as_ptr(), RTLD_NOW);
+            if handle.is_null() {
+                return None;
+            }
+            let sym = |name: &CStr| -> Option<MediaRemoteCall> {
+                let p = dlsym(handle, name.as_ptr());
+                if p.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute::<*mut c_void, MediaRemoteCall>(p))
+                }
+            };
+            let get_info = sym(c"MRMediaRemoteGetNowPlayingInfo")?;
+            let is_playing = sym(c"MRMediaRemoteGetNowPlayingApplicationIsPlaying")?;
+            let get_pid = sym(c"MRMediaRemoteGetNowPlayingApplicationPID")?;
+            let queue = dispatch_queue_create(c"com.edifierstudio.nowplaying".as_ptr(), std::ptr::null_mut());
+            if queue.is_null() {
+                return None;
+            }
+            Some(MediaRemote {
+                get_info,
+                is_playing,
+                get_pid,
+                queue,
+            })
+        })
+        .as_ref()
+    }
+
+    pub fn is_available() -> bool {
+        api().is_some()
+    }
+
+    struct Info {
+        title: String,
+        artist: String,
+        artwork: Option<Vec<u8>>,
+        playback_rate: f64,
+    }
+
+    pub struct PlayingInfo {
+        pub title: String,
+        pub artist: String,
+        pub artwork: Option<Vec<u8>>,
+        pub playing: bool,
+        pub pid: Option<i32>,
+    }
+
+    /// Queries the current system-wide Now Playing info (Apple Music, Spotify, browsers, etc.).
+    pub fn now_playing() -> Option<PlayingInfo> {
+        let api = api()?;
+        let info = query_info(api)?;
+        let playing = query_is_playing(api).unwrap_or(info.playback_rate > 0.01);
+        let pid = query_pid(api);
+        Some(PlayingInfo {
+            title: info.title,
+            artist: info.artist,
+            artwork: info.artwork,
+            playing,
+            pid,
+        })
+    }
+
+    fn query_info(api: &MediaRemote) -> Option<Info> {
+        let (tx, rx) = mpsc::channel::<Option<Info>>();
+        let block = RcBlock::new(move |dict: *const c_void| {
+            let _ = tx.send(unsafe { extract_info(dict) });
+        });
+        unsafe {
+            (api.get_info)(api.queue, RcBlock::as_ptr(&block) as *mut c_void);
+        }
+        match rx.recv_timeout(Duration::from_millis(600)) {
+            Ok(v) => v,
+            Err(_) => {
+                // The framework may still invoke the block later; leak instead of risking a dangling callback.
+                std::mem::forget(block);
+                None
+            }
+        }
+    }
+
+    fn query_is_playing(api: &MediaRemote) -> Option<bool> {
+        let (tx, rx) = mpsc::channel::<bool>();
+        let block = RcBlock::new(move |playing: u8| {
+            let _ = tx.send(playing != 0);
+        });
+        unsafe {
+            (api.is_playing)(api.queue, RcBlock::as_ptr(&block) as *mut c_void);
+        }
+        match rx.recv_timeout(Duration::from_millis(400)) {
+            Ok(v) => Some(v),
+            Err(_) => {
+                std::mem::forget(block);
+                None
+            }
+        }
+    }
+
+    fn query_pid(api: &MediaRemote) -> Option<i32> {
+        let (tx, rx) = mpsc::channel::<i32>();
+        let block = RcBlock::new(move |pid: i32| {
+            let _ = tx.send(pid);
+        });
+        unsafe {
+            (api.get_pid)(api.queue, RcBlock::as_ptr(&block) as *mut c_void);
+        }
+        match rx.recv_timeout(Duration::from_millis(400)) {
+            Ok(v) if v > 0 => Some(v),
+            Ok(_) => None,
+            Err(_) => {
+                std::mem::forget(block);
+                None
+            }
+        }
+    }
+
+    unsafe fn cf_string_to_rust(ptr: *const c_void) -> Option<String> {
+        if ptr.is_null() || CFGetTypeID(ptr) != CFStringGetTypeID() {
+            return None;
+        }
+        let len = CFStringGetLength(ptr);
+        let max = CFStringGetMaximumSizeForEncoding(len, CF_STRING_ENCODING_UTF8) + 1;
+        if max <= 0 || max > (1 << 20) {
+            return None;
+        }
+        let mut buf = vec![0 as c_char; max as usize];
+        if CFStringGetCString(ptr, buf.as_mut_ptr(), max, CF_STRING_ENCODING_UTF8) == 0 {
+            return None;
+        }
+        Some(CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned())
+    }
+
+    unsafe fn dict_string(dict: *const c_void, key: &str) -> String {
+        let Ok(key_c) = CString::new(key) else {
+            return String::new();
+        };
+        let cf_key = CFStringCreateWithCString(std::ptr::null(), key_c.as_ptr(), CF_STRING_ENCODING_UTF8);
+        if cf_key.is_null() {
+            return String::new();
+        }
+        let val = CFDictionaryGetValue(dict, cf_key);
+        let out = cf_string_to_rust(val).unwrap_or_default();
+        CFRelease(cf_key);
+        out
+    }
+
+    unsafe fn dict_data(dict: *const c_void, key: &str) -> Option<Vec<u8>> {
+        let key_c = CString::new(key).ok()?;
+        let cf_key = CFStringCreateWithCString(std::ptr::null(), key_c.as_ptr(), CF_STRING_ENCODING_UTF8);
+        if cf_key.is_null() {
+            return None;
+        }
+        let val = CFDictionaryGetValue(dict, cf_key);
+        CFRelease(cf_key);
+        if val.is_null() || CFGetTypeID(val) != CFDataGetTypeID() {
+            return None;
+        }
+        let len = CFDataGetLength(val);
+        if len <= 0 || len > (32 * 1024 * 1024) {
+            return None;
+        }
+        let ptr = CFDataGetBytePtr(val);
+        if ptr.is_null() {
+            return None;
+        }
+        Some(std::slice::from_raw_parts(ptr, len as usize).to_vec())
+    }
+
+    unsafe fn dict_f64(dict: *const c_void, key: &str) -> Option<f64> {
+        let key_c = CString::new(key).ok()?;
+        let cf_key = CFStringCreateWithCString(std::ptr::null(), key_c.as_ptr(), CF_STRING_ENCODING_UTF8);
+        if cf_key.is_null() {
+            return None;
+        }
+        let val = CFDictionaryGetValue(dict, cf_key);
+        CFRelease(cf_key);
+        if val.is_null() || CFGetTypeID(val) != CFNumberGetTypeID() {
+            return None;
+        }
+        let mut out: f64 = 0.0;
+        if CFNumberGetValue(val, CF_NUMBER_FLOAT64, (&mut out as *mut f64).cast()) != 0 {
+            Some(out)
+        } else {
+            None
+        }
+    }
+
+    unsafe fn extract_info(dict: *const c_void) -> Option<Info> {
+        if dict.is_null() {
+            return None;
+        }
+        let title = dict_string(dict, "kMRMediaRemoteNowPlayingInfoTitle");
+        let artist = dict_string(dict, "kMRMediaRemoteNowPlayingInfoArtist");
+        let artwork = dict_data(dict, "kMRMediaRemoteNowPlayingInfoArtworkData");
+        let playback_rate =
+            dict_f64(dict, "kMRMediaRemoteNowPlayingInfoPlaybackRate").unwrap_or(0.0);
+        if title.is_empty() && artist.is_empty() && artwork.is_none() && playback_rate == 0.0 {
+            return None;
+        }
+        Some(Info {
+            title,
+            artist,
+            artwork,
+            playback_rate,
+        })
+    }
+
+    /// Decodes embedded cover art (JPEG/PNG/WebP/GIF/BMP) to a 32x32 thumbnail and extracts its theme colors.
+    pub fn decode_artwork_colors(data: &[u8], sat_boost: f32) -> Option<([u8; 3], [u8; 3])> {
+        let img = image::load_from_memory(data).ok()?;
+        let small = img
+            .resize_exact(32, 32, image::imageops::FilterType::Triangle)
+            .to_rgba8();
+        extract_cover_theme_colors(small.as_raw(), sat_boost)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn list_active_sessions_macos() -> Vec<MediaSessionInfo> {
+    let Some(np) = mac_media::now_playing() else {
+        return Vec::new();
+    };
+    let (display_name, app_id) = match np.pid.and_then(crate::macos_native::app_info_for_pid) {
+        Some(pair) => pair,
+        None => ("正在播放".to_string(), "NowPlaying".to_string()),
+    };
+    vec![MediaSessionInfo {
+        app_id,
+        display_name,
+        status: if np.playing { "playing" } else { "paused" }.to_string(),
+        title: np.title,
+        artist: np.artist,
+        has_thumbnail: np.artwork.is_some(),
+    }]
+}
+
+#[cfg(target_os = "macos")]
+fn run_macos_now_playing_loop(
+    stop: Arc<AtomicBool>,
+    config: Arc<Mutex<AppConfig>>,
+    shared: Arc<Mutex<SharedMediaColor>>,
+    app: AppHandle,
+) {
+    let mut cached_key = String::new();
+    let mut cached_colors: Option<([u8; 3], [u8; 3])> = None;
+
+    while !stop.load(Ordering::Relaxed) {
+        let media_cfg = { config.lock().unwrap().media_color.clone() };
+        let target_filter = media_cfg.target_app.trim().to_ascii_lowercase();
+        let sat_quant = (media_cfg.saturation_boost * 20.0).round() as i32;
+
+        let selected = mac_media::now_playing().and_then(|np| {
+            let (display_name, app_id) =
+                match np.pid.and_then(crate::macos_native::app_info_for_pid) {
+                    Some(pair) => pair,
+                    None => ("正在播放".to_string(), "NowPlaying".to_string()),
+                };
+            let app_low = app_id.to_ascii_lowercase();
+            let display_low = display_name.to_ascii_lowercase();
+            let accepted = target_filter.is_empty()
+                || app_low == target_filter
+                || display_low == target_filter
+                || app_low.contains(&target_filter)
+                || display_low.contains(&target_filter);
+            if accepted {
+                Some((np, display_name, app_id))
+            } else {
+                None
+            }
+        });
+
+        let telemetry = if let Some((np, display_name, app_id)) = selected {
+            let playing = np.playing;
+            let title = np.title;
+            let artist = np.artist;
+
+            let track_key = format!("{app_id}|{title}|{artist}|{sat_quant}");
+            if track_key != cached_key || cached_colors.is_none() {
+                if let Some(art) = np.artwork.as_deref() {
+                    if let Some(cols) = mac_media::decode_artwork_colors(art, media_cfg.saturation_boost)
+                    {
+                        cached_colors = Some(cols);
+                        cached_key = track_key;
+                    } else if track_key != cached_key {
+                        cached_colors = None;
+                        cached_key = track_key;
+                    }
+                } else {
+                    cached_colors = None;
+                    cached_key = track_key;
+                }
+            }
+
+            let (has_color, primary_rgb, accent_rgb) = match cached_colors {
+                Some((p, a)) => (true, p, a),
+                None => (false, [0, 0, 0], [0, 0, 0]),
+            };
+
+            {
+                let mut g = shared.lock().unwrap();
+                g.primary_rgb = primary_rgb;
+                g.accent_rgb = accent_rgb;
+                g.has_color = has_color;
+                g.playing = playing;
+                g.app_id = app_id.clone();
+                g.title = title.clone();
+                g.artist = artist.clone();
+            }
+
+            let status = if !has_color {
+                if title.is_empty() {
+                    format!("{display_name} 暂无歌曲封面信息")
+                } else {
+                    format!("{display_name} 当前歌曲无封面图，已自动回退")
+                }
+            } else if playing {
+                format!("正在同步 {display_name} 歌曲封面主题色")
+            } else {
+                format!("{display_name} 已暂停")
+            };
+
+            MediaColorTelemetry {
+                primary_rgb,
+                accent_rgb,
+                has_color,
+                playing,
+                app_id,
+                title,
+                artist,
+                status,
+            }
+        } else {
+            cached_key.clear();
+            cached_colors = None;
+            {
+                let mut g = shared.lock().unwrap();
+                *g = SharedMediaColor::default();
+            }
+            let status = if !mac_media::is_available() {
+                "当前系统无法读取正在播放信息（MediaRemote 不可用），请手动选择屏幕光同步".to_string()
+            } else if target_filter.is_empty() {
+                "未检测到正在播放的媒体，请先在音乐 / Spotify 等应用中播放".to_string()
+            } else {
+                format!("未检测到「{}」播放会话", media_cfg.target_app.trim())
+            };
+            MediaColorTelemetry {
+                primary_rgb: [0, 0, 0],
+                accent_rgb: [0, 0, 0],
+                has_color: false,
+                playing: false,
+                app_id: String::new(),
+                title: String::new(),
+                artist: String::new(),
+                status,
+            }
+        };
+
+        let _ = app.emit("media-color-telemetry", telemetry);
+
+        for _ in 0..8 {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    // Clear shared state cleanly on stop.
+    if let Ok(mut g) = shared.lock() {
+        *g = SharedMediaColor::default();
     }
 }
 

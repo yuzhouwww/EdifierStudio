@@ -27,10 +27,12 @@ import type {
   MediaSessionInfo,
   MusicRhythmConfig,
   NavTab,
+  PlatformInfo,
   RhythmTelemetry,
   SavedEqPreset,
   ServiceRuntimeStatus,
 } from "./types/edifier";
+import { DEFAULT_PLATFORM_INFO } from "./types/edifier";
 
 const EMPTY_RUNTIME: ServiceRuntimeStatus = {
   connection_guard_running: false,
@@ -43,6 +45,7 @@ const EMPTY_RUNTIME: ServiceRuntimeStatus = {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [platform, setPlatform] = useState<PlatformInfo>(DEFAULT_PLATFORM_INFO);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [snapshot, setSnapshot] = useState<DeviceSnapshot | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -114,12 +117,13 @@ export default function App() {
 
     (async () => {
       try {
-        const [cfg, rt, profs, dir, apo] = await Promise.all([
+        const [cfg, rt, profs, dir, apo, plat] = await Promise.all([
           api.getAppConfig(),
           api.getServiceStatus(),
           api.listProfiles(),
           api.getCustomProfilesDir(),
           api.getApoStatus(),
+          api.getPlatformInfo(),
         ]);
         if (!mounted) return;
         setConfig(cfg);
@@ -127,6 +131,7 @@ export default function App() {
         setProfiles(profs);
         setCustomProfilesDir(dir);
         setApoStatus(apo);
+        setPlatform(plat);
         const preview = await api.previewDspConfig(cfg.dsp);
         if (mounted) setDspPreview(preview);
 
@@ -492,13 +497,15 @@ export default function App() {
     snapshot && snapshot.eq_mode === 3 && snapshot.eq_bands.every((b) => b.gain_db === 0)
   );
 
+  const isMac = platform.os === "macos";
+
   return (
     <div
       className={`h-screen w-screen flex flex-col bg-[#202020] text-white overflow-hidden ${
-        windowMaximized ? "" : "border border-white/[0.08]"
+        windowMaximized || isMac ? "" : "border border-white/[0.08]"
       }`}
     >
-      <TitleBar onMaximizedChange={setWindowMaximized} />
+      <TitleBar platform={platform} onMaximizedChange={setWindowMaximized} />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <Sidebar
@@ -556,6 +563,7 @@ export default function App() {
 
           {activeTab === "lighting" && config && (
             <LightingPanel
+              platform={platform}
               snapshot={snapshot}
               toggles={toggles}
               runtime={runtime}
@@ -584,6 +592,7 @@ export default function App() {
 
           {activeTab === "dsp" && config && (
             <DspPanel
+              platform={platform}
               toggles={toggles}
               runtime={runtime}
               apoStatus={apoStatus}
@@ -604,6 +613,7 @@ export default function App() {
 
           {activeTab === "automation" && config && (
             <AutomationPanel
+              platform={platform}
               toggles={toggles}
               runtime={runtime}
               rules={config.auto_rules}
@@ -616,6 +626,7 @@ export default function App() {
 
           {activeTab === "settings" && (
             <SettingsPanel
+              platform={platform}
               toggles={toggles}
               runtime={runtime}
               profiles={profiles}

@@ -1,0 +1,54 @@
+# macOS 适配说明（macOS Support）
+
+分支：`feat/macos-support`（起步版本，持续完善中）
+
+Edifier Studio 的核心是 USB HID 协议直连音箱，这部分与操作系统无关；macOS 适配主要替换「系统级」能力（屏幕取色、媒体封面、前台应用、托盘、快捷键、打包）。
+
+## 支持矩阵
+
+| 功能 | macOS 状态 | 实现方式 |
+| :--- | :---: | :--- |
+| 音箱硬件控制（音量 / 输入源 / 6 段硬件 EQ / 灯效 / 声道互换 / 提示音 / 定时关机） | ✅ | `hidapi`（IOKit），协议帧与 Windows 完全一致 |
+| 系统托盘（菜单栏）图标与菜单 | ✅ | Tauri Tray，左键展开原生菜单 |
+| 开机自启（静默到菜单栏） | ✅ | `tauri-plugin-autostart` LaunchAgent，参数 `--autostart` |
+| 全局快捷键 | ✅ | `CommandOrControl+Alt+Up/Down/I`（macOS 为 ⌘ + ⌥ + ↑ / ↓ / I） |
+| 屏幕光同步（Ambilight） | ✅ | CoreGraphics `CGDisplayCreateImage` + 32×18 离屏缩放，需「屏幕录制」权限 |
+| 歌曲封面取色 | ✅ | 私有框架 `MediaRemote`（`dlopen`）+ `image` 解码封面缩略图；失败自动回退 |
+| 场景联动（按前台应用切换） | ✅ | `NSWorkspace.frontmostApplication`，按可执行文件名匹配（如 `Spotify`、`Music`） |
+| 音乐律动（系统音频回环 + FFT） | ⏳ 待实现 | 需 ScreenCaptureKit 或 CoreAudio Process Tap 采集系统输出；UI 已禁用并说明 |
+| 电脑音效增强（Equalizer APO / PEQ / 动态等响度） | ❌ 不适用 | Equalizer APO 是 Windows 音频引擎；macOS 暂用「音箱均衡器」写入硬件 EQ 替代 |
+| USB 软重置 | ⚠️ 降级 | macOS 无 `pnputil` 等价物，按钮改为关闭并重新打开 HID 句柄 |
+
+## 权限与首次使用
+
+1. **屏幕光同步**：首次开启时触发系统授权弹窗；未授权时到 `系统设置 → 隐私与安全性 → 屏幕与系统录音` 勾选 Edifier Studio，按提示重启应用。
+2. **歌曲封面取色**：使用私有 `MediaRemote` 读取系统「正在播放」信息，无需额外授权；该接口可能随 macOS 版本失效，失效时状态栏会给出提示并自动回退到屏幕取色 / 默认配色。
+3. **应用联动**：仅读取前台应用的可执行文件名，不读取窗口内容。
+
+## 构建
+
+前置：macOS 11+、Xcode Command Line Tools、Rust stable、Node.js 22。
+
+```bash
+npm install
+npm run build                 # 前端类型检查 + 打包
+cargo test --manifest-path src-tauri/Cargo.toml
+npx tauri build --bundles app,dmg
+```
+
+产物位于 `src-tauri/target/release/bundle/macos/Edifier Studio.app` 与 `bundle/dmg/*.dmg`。
+
+macOS 专属配置在 `src-tauri/tauri.macos.conf.json`（Tauri 会按平台自动合并）：
+- 窗口使用 `titleBarStyle: "Overlay"` + `hiddenTitle: true`，保留原生红黄绿交通灯，前端 `TitleBar` 仅预留 78px 左侧空间并负责拖拽；
+- 打包目标为 `app` + `dmg`，图标使用 `icons/icon.icns`（由 256px 源图生成，后续可替换为 1024px 设计稿）。
+
+本地构建的 `.app` 未签名 / 未公证：首次打开需右键 →「打开」，或执行
+`xattr -dr com.apple.quarantine "/Applications/Edifier Studio.app"`。
+
+## 后续路线
+
+1. **音乐律动**：接入 ScreenCaptureKit（macOS 13+）或 CoreAudio Process Tap（macOS 14.2+）实现系统音频回环采集，复用现有 FFT 与灯光引擎，无需改动协议层。
+2. **系统级 DSP**：评估 AudioUnit 局部处理、HAL 插件或虚拟声卡（BlackHole）方案，替代 Equalizer APO 的桌面补偿 / PEQ / 动态等响度。
+3. **真正的 USB 重置**：通过 IOKit `IOUSBDeviceInterface::USBDeviceReEnumerate` 实现免管理员权限的设备重启。
+4. **分发**：Developer ID 签名 + 公证（notarization），并评估 App Sandbox 对 HID / 屏幕录制的影响。
+5. **Intel 构建**：当前 CI 仅产出 Apple Silicon（`macos-14`）；如需 x86_64 可增加 `x86_64-apple-darwin` 目标或使用 `macos-13` runner。

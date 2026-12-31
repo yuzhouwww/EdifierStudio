@@ -9,12 +9,14 @@ import type {
   MediaColorTelemetry,
   MediaSessionInfo,
   MusicRhythmConfig,
+  PlatformInfo,
   RhythmTelemetry,
   ServiceRuntimeStatus,
 } from "../types/edifier";
 import { SectionTitle, WinInfoBar, WinToggle } from "./WinUI";
 
 interface LightingPanelProps {
+  platform: PlatformInfo;
   snapshot: DeviceSnapshot | null;
   toggles: FeatureToggles;
   runtime: ServiceRuntimeStatus;
@@ -69,6 +71,7 @@ const SHORT_MODE_LABELS: Record<number, string> = {
 };
 
 export const LightingPanel: React.FC<LightingPanelProps> = ({
+  platform,
   snapshot,
   toggles,
   runtime,
@@ -89,6 +92,7 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
 }) => {
   const cap = snapshot?.profile.capabilities.lighting;
   const activeModeId = snapshot?.lighting.active_mode ?? 1;
+  const isMac = platform.os === "macos";
 
   const activeModeState = useMemo(() => {
     return (
@@ -312,12 +316,15 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
               <div>
                 <div className="text-[14px] text-white">音乐律动</div>
                 <div className="text-[12px] text-white/55">
-                  灯光随电脑声音节奏明暗跳动，可与歌曲封面取色或屏幕取色同时开启
+                  {platform.supports_music_rhythm
+                    ? "灯光随电脑声音节奏明暗跳动，可与歌曲封面取色或屏幕取色同时开启"
+                    : "macOS 暂未接入系统音频回环采集，后续版本支持；可先使用歌曲封面取色或屏幕光同步"}
                 </div>
               </div>
             </div>
             <WinToggle
               checked={toggles.music_rhythm}
+              disabled={!platform.supports_music_rhythm}
               onChange={(v) => onToggleFeature({ music_rhythm: v })}
               ariaLabel="音乐律动"
             />
@@ -507,7 +514,11 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
                       target_app: e.target.value,
                     })
                   }
-                  placeholder="输入软件进程名或关键词（如 MyGo Music.exe、cloudmusic）"
+                  placeholder={
+                    isMac
+                      ? "输入应用名或关键词（如 Spotify、Music、NetEaseMusic）"
+                      : "输入软件进程名或关键词（如 MyGo Music.exe、cloudmusic）"
+                  }
                   className="win-input w-full px-2.5 py-1.5 font-mono text-[12px]"
                 />
               )}
@@ -584,7 +595,7 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-[12px] text-white/60">
                   {ambilightTelemetry?.active === false
-                    ? "当前画面过暗或未取到颜色"
+                    ? ambilightTelemetry?.status || "当前画面过暗或未取到颜色"
                     : `当前拾取颜色：${ambilightTelemetry ? rgbToHex(ambilightTelemetry.rgb) : "--"}`}
                 </span>
                 <span

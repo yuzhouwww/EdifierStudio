@@ -1,9 +1,11 @@
 # Edifier Studio
 
 > **超轻量、免账号、模块化旗舰级漫步者桌面音箱控制台**（基于 **Tauri v2 + Rust + React/TypeScript**）  
-> Ultra-lightweight (~12 MB) native Windows acoustic & RGB controller for **EDIFIER R20** and extensible Edifier USB HID / BLE speakers — replacing the bloated 1.1 GB official TempoHub app.
+> Ultra-lightweight (~12 MB) native Windows acoustic & RGB controller for **EDIFIER R20** and extensible Edifier USB HID / BLE speakers — replacing the bloated 1.1 GB official TempoHub app.  
+> macOS 适配进行中（分支 `feat/macos-support`），支持范围与限制见 [docs/MACOS.md](docs/MACOS.md)。
 
 [![Build Windows EXE](https://img.shields.io/badge/Build-GitHub%20Actions%20Windows%20x64-amber?style=flat-square)](#编译与下载)
+[![Build macOS App](https://img.shields.io/badge/Build-GitHub%20Actions-macOS%20arm64-lightgrey?style=flat-square)](#编译与下载)
 [![Tech Stack](https://img.shields.io/badge/Stack-Tauri%20v2%20%7C%20Rust%20%7C%20React-22d3ee?style=flat-square)](#技术栈与架构)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald?style=flat-square)](LICENSE)
 
@@ -60,7 +62,7 @@
 
 Edifier Studio 采用 **Transport 抽象层 (`UsbHid` / 预留 `BleGatt`) + 声明式设备档案 (`profiles/*.json`) + 能力驱动动态 UI** 架构：
 - 内置档案位于 [`src-tauri/profiles/`](src-tauri/profiles/)（已包含实测的 `edifier_r20.json`，以及 `edifier_halo_pixelbar.json`、`edifier_m60_ble.json` 扩展模板）；
-- **无需重新编译**：将新机型的 JSON 档案放入 `%APPDATA%\EdifierStudio\profiles\` 后重启软件即可自动加载识别；
+- **无需重新编译**：将新机型的 JSON 档案放入 `%APPDATA%\EdifierStudio\profiles\`（macOS 为 `~/Library/Application Support/EdifierStudio/profiles/`）后重启软件即可自动加载识别；
 - 详细字段规范与抓包方法见 [多设备适配开发指南 (`docs/ADDING_DEVICES.md`)](docs/ADDING_DEVICES.md)。
 
 ---
@@ -76,21 +78,39 @@ Edifier Studio 采用 **Transport 抽象层 (`UsbHid` / 预留 `BleGatt`) + 声�
 
 ---
 
+## macOS 适配状态
+
+> 详细说明、权限指引与后续路线见 [docs/MACOS.md](docs/MACOS.md)。
+
+| 能力 | macOS |
+| :--- | :---: |
+| USB HID 硬件控制（音量 / 输入源 / 6 段硬件 EQ / 灯效 / 声道 / 提示音 / 定时关机） | ✅ |
+| 菜单栏托盘、开机自启（LaunchAgent）、全局快捷键（⌘ + ⌥ + ↑ / ↓ / I） | ✅ |
+| 屏幕光同步（CoreGraphics，需「屏幕录制」权限） | ✅ |
+| 歌曲封面取色（MediaRemote，失败自动回退） | ✅ |
+| 场景联动（NSWorkspace 前台应用匹配） | ✅ |
+| 音乐律动（系统音频回环） | ⏳ 后续接入 ScreenCaptureKit / Core Audio |
+| 电脑音效增强（Equalizer APO）、动态等响度 | ❌ 仅 Windows（macOS 用硬件 EQ 替代） |
+| USB 软重置 | ⚠️ 降级为断开重连 HID 句柄 |
+
+---
+
 ## 编译与下载
 
 ### 方式一：GitHub Actions 云端自动构建（推荐，无需本地装 Rust/Node）
-- 每次推送到 `main` 分支，GitHub Actions 会自动运行 TypeScript 检查、Rust 协议与 DSP 单元测试，并在 **Actions -> EdifierStudio-Windows-x64** 产出：
-  - `EdifierStudio-Portable-x64.exe`（All-in-One 便携单文件版）
-  - `Edifier Studio_*_x64-setup.exe`（NSIS 安装包）
+- 每次推送到 `main` 分支，GitHub Actions 会自动运行 TypeScript 检查、Rust 协议与 DSP 单元测试，并在 **Actions** 产出：
+  - Windows：`EdifierStudio-Windows-x64` → `EdifierStudio-Portable-x64.exe`（All-in-One 便携单文件版）、`Edifier Studio_*_x64-setup.exe`（NSIS 安装包）
+  - macOS（Apple Silicon）：`EdifierStudio-macOS-arm64` → `EdifierStudio-macOS-arm64.app.zip`、`Edifier Studio_*_aarch64.dmg`
 - 推送 `v*` 标签（如 `git tag v1.0.0 && git push --tags`）会自动创建 GitHub Release 并附带上述二进制文件。
 
 ### 方式二：本地构建
-需要 Node.js 20+、Rust Stable 工具链与 Windows WebView2 Runtime（Windows 10/11 默认内置）：
+Windows 需要 Node.js 20+、Rust Stable 工具链与 Windows WebView2 Runtime（Windows 10/11 默认内置）；macOS 需要 Xcode Command Line Tools 与 macOS 11+：
 ```bash
 npm install
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
-npx tauri build
+npx tauri build                          # Windows
+npx tauri build --bundles app,dmg        # macOS (.app + .dmg)
 ```
 
 ---

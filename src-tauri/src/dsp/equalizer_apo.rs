@@ -173,11 +173,17 @@ fn read_registry_sz(subkey: &str, value_name: &str) -> Option<String> {
 }
 
 pub fn find_apo_config_dir() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
+    // Equalizer APO is a Windows-only system audio engine (Audio Processing Object).
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
 
-    // 1. Authoritative: Windows Registry keys written by official Equalizer APO installer
     #[cfg(target_os = "windows")]
     {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+
+        // 1. Authoritative: Windows Registry keys written by official Equalizer APO installer
         for subkey in [r"SOFTWARE\EqualizerAPO", r"SOFTWARE\WOW6432Node\EqualizerAPO"] {
             if let Some(cfg_path) = read_registry_sz(subkey, "ConfigPath") {
                 candidates.push(PathBuf::from(cfg_path));
@@ -186,35 +192,53 @@ pub fn find_apo_config_dir() -> Option<PathBuf> {
                 candidates.push(PathBuf::from(inst_path).join("config"));
             }
         }
-    }
 
-    // 2. Portable / co-located alongside our executable (e.g., <dir>/apo/config)
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            candidates.push(exe_dir.join("apo").join("config"));
-            if let Some(parent) = exe_dir.parent() {
-                candidates.push(parent.join("apo").join("config"));
+        // 2. Portable / co-located alongside our executable (e.g., <dir>/apo/config)
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(exe_dir) = exe.parent() {
+                candidates.push(exe_dir.join("apo").join("config"));
+                if let Some(parent) = exe_dir.parent() {
+                    candidates.push(parent.join("apo").join("config"));
+                }
             }
         }
-    }
 
-    // 3. Common standard install locations across C: and D:
-    candidates.extend([
-        PathBuf::from(r"C:\Program Files\EqualizerAPO\config"),
-        PathBuf::from(r"C:\Program Files (x86)\EqualizerAPO\config"),
-        PathBuf::from(r"D:\Program Files\EqualizerAPO\config"),
-        PathBuf::from(r"D:\EqualizerAPO\config"),
-    ]);
+        // 3. Common standard install locations across C: and D:
+        candidates.extend([
+            PathBuf::from(r"C:\Program Files\EqualizerAPO\config"),
+            PathBuf::from(r"C:\Program Files (x86)\EqualizerAPO\config"),
+            PathBuf::from(r"D:\Program Files\EqualizerAPO\config"),
+            PathBuf::from(r"D:\EqualizerAPO\config"),
+        ]);
 
-    for dir in candidates {
-        if dir.is_dir() && dir.join("config.txt").exists() {
-            return Some(dir);
+        for dir in candidates {
+            if dir.is_dir() && dir.join("config.txt").exists() {
+                return Some(dir);
+            }
         }
+        None
     }
-    None
 }
 
+/// Human-readable explanation returned when PC DSP is requested on a non-Windows platform.
+pub const NON_WINDOWS_DSP_MESSAGE: &str =
+    "Equalizer APO 仅支持 Windows；当前平台请到「音箱均衡器」把 6 段硬件 EQ 直接写入音箱芯片，关闭软件后依然生效。";
+
 pub fn inspect_apo_status() -> ApoStatus {
+    #[cfg(not(target_os = "windows"))]
+    {
+        return ApoStatus {
+            installed: false,
+            config_dir: None,
+            hooked: false,
+            writable: false,
+            active_filter_count: 0,
+            message: NON_WINDOWS_DSP_MESSAGE.to_string(),
+        };
+    }
+
+    #[cfg(target_os = "windows")]
+    {
     let Some(dir) = find_apo_config_dir() else {
         return ApoStatus {
             installed: false,
@@ -264,6 +288,7 @@ pub fn inspect_apo_status() -> ApoStatus {
         writable,
         active_filter_count,
         message,
+    }
     }
 }
 
@@ -343,8 +368,13 @@ pub fn run_elevated_hook_helper(dir: &Path) -> Result<(), String> {
 /// Safely mount `Include: edifier_studio.txt` in Equalizer APO's `config.txt` without erasing user's rules.
 /// Falls back to native Win32 UAC elevation (our own binary `--elevated-hook-apo`) if needed — zero PowerShell.
 pub fn hook_apo_config() -> Result<ApoStatus, String> {
-    let dir = find_apo_config_dir()
-        .ok_or_else(|| "尚未安装 Equalizer APO，请先点击下载并安装 Equalizer APO。".to_string())?;
+    let dir = find_apo_config_dir().ok_or_else(|| {
+        if cfg!(target_os = "windows") {
+            "尚未安装 Equalizer APO，请先点击下载并安装 Equalizer APO。".to_string()
+        } else {
+            NON_WINDOWS_DSP_MESSAGE.to_string()
+        }
+    })?;
 
     if hook_apo_files_direct(&dir).is_err() {
         #[cfg(target_os = "windows")]

@@ -4,12 +4,14 @@ import type {
   AutoProfileEvent,
   AutoProfileRule,
   FeatureToggles,
+  PlatformInfo,
   SavedEqPreset,
   ServiceRuntimeStatus,
 } from "../types/edifier";
 import { SectionTitle, WinToggle } from "./WinUI";
 
 interface AutomationPanelProps {
+  platform: PlatformInfo;
   toggles: FeatureToggles;
   runtime: ServiceRuntimeStatus;
   rules: AutoProfileRule[];
@@ -20,6 +22,7 @@ interface AutomationPanelProps {
 }
 
 export const AutomationPanel: React.FC<AutomationPanelProps> = ({
+  platform,
   toggles,
   runtime,
   rules,
@@ -28,6 +31,7 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   onToggleFeature,
   onSaveRules,
 }) => {
+  const isMac = platform.os === "macos";
   const [label, setLabel] = useState("");
   const [proc, setProc] = useState("");
   const [presetId, setPresetId] = useState(presets[0]?.id ?? "");
@@ -103,7 +107,7 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
             />
             <input
               type="text"
-              placeholder="进程名（如 cs2.exe）"
+              placeholder={isMac ? "应用名（如 Spotify、Music）" : "进程名（如 cs2.exe）"}
               value={proc}
               onChange={(e) => setProc(e.target.value)}
               className="win-input sm:col-span-4 px-2.5 py-1.5 font-mono"

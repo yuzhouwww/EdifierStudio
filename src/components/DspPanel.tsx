@@ -21,11 +21,13 @@ import type {
   LoudnessConfig,
   LoudnessTelemetry,
   PeqFilter,
+  PlatformInfo,
   ServiceRuntimeStatus,
 } from "../types/edifier";
 import { SectionTitle, WinInfoBar, WinSettingsCard, WinToggle } from "./WinUI";
 
 interface DspPanelProps {
+  platform: PlatformInfo;
   toggles: FeatureToggles;
   runtime: ServiceRuntimeStatus;
   apoStatus: ApoStatus | null;
@@ -44,6 +46,7 @@ interface DspPanelProps {
 }
 
 export const DspPanel: React.FC<DspPanelProps> = ({
+  platform,
   toggles,
   runtime,
   apoStatus,
@@ -89,6 +92,30 @@ export const DspPanel: React.FC<DspPanelProps> = ({
   };
 
   const apoReady = Boolean(apoStatus?.installed && apoStatus.hooked && apoStatus.writable);
+
+  // Equalizer APO is a Windows-only system audio engine (APO). On macOS the hardware EQ
+  // (written directly into the speaker chip) remains fully available.
+  if (!platform.supports_pc_dsp) {
+    return (
+      <div className="space-y-4">
+        <div className="pb-1">
+          <h2 className="text-[24px] font-semibold text-white tracking-tight">电脑音效增强</h2>
+          <p className="text-[12px] text-white/55 mt-0.5">
+            系统级声学补偿与参数均衡器目前仅支持 Windows。
+          </p>
+        </div>
+        <WinInfoBar
+          severity="info"
+          title="当前平台暂不支持"
+          message={
+            platform.os === "macos"
+              ? "macOS 版本暂未接入系统级音效引擎（Equalizer APO 仅支持 Windows）。你可以直接使用「音箱均衡器」把 6 段硬件 EQ 与预设音效写入音箱芯片，关闭软件后依然生效。"
+              : "系统级音效引擎目前仅支持 Windows，请使用「音箱均衡器」调整硬件均衡器。"
+          }
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

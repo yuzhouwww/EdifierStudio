@@ -19,6 +19,7 @@ import type {
   MediaColorTelemetry,
   MediaSessionInfo,
   MusicRhythmConfig,
+  PlatformInfo,
   RhythmTelemetry,
   SavedEqPreset,
   ServiceRuntimeStatus,
@@ -26,6 +27,7 @@ import type {
 
 export const api = {
   listProfiles: () => invoke<DeviceProfile[]>("list_profiles"),
+  getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
   getCustomProfilesDir: () => invoke<string>("get_custom_profiles_dir"),
   scanDevices: () => invoke<DiscoveredDevice[]>("scan_devices"),
   connectDevice: (profileId?: string) =>

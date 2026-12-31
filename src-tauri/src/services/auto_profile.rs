@@ -119,7 +119,12 @@ fn current_foreground_process() -> Option<String> {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+fn current_foreground_process() -> Option<String> {
+    crate::macos_native::frontmost_app_name()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn current_foreground_process() -> Option<String> {
     None
 }

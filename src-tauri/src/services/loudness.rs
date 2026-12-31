@@ -2,15 +2,23 @@
 //! Uses Windows Core Audio `IMMNotificationClient` + `IAudioEndpointVolumeCallback` (zero COM polling!).
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "windows")]
+use std::sync::atomic::Ordering;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+#[cfg(target_os = "windows")]
 use std::thread;
+#[cfg(target_os = "windows")]
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+#[cfg(target_os = "windows")]
+use tauri::Emitter;
 
 use crate::config::AppConfig;
+#[cfg(target_os = "windows")]
 use crate::dsp::equalizer_apo::apply_apo_config;
 use crate::protocol::device::DeviceManager;
+#[cfg(target_os = "windows")]
 use crate::protocol::profile::AcousticProfile;
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,6 +136,7 @@ fn run_windows_loudness_loop(
     }
 }
 
+#[cfg(target_os = "windows")]
 fn fallback_r20_acoustic() -> AcousticProfile {
     AcousticProfile {
         driver_size_inch: 2.75,

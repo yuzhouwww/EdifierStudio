@@ -3,11 +3,15 @@ pub mod dsp;
 pub mod protocol;
 pub mod services;
 pub mod win32_native;
+#[cfg(target_os = "macos")]
+pub mod macos_native;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -75,7 +79,7 @@ fn sync_global_shortcuts(app: &AppHandle, enable: bool) {
         return;
     }
 
-    let _ = gs.on_shortcut("Ctrl+Alt+Up", |app, _s, event| {
+    let _ = gs.on_shortcut("CommandOrControl+Alt+Up", |app, _s, event| {
         if event.state == ShortcutState::Pressed {
             let state = app.state::<AppState>();
             if let Ok(mut dev) = state.device.lock() {
@@ -87,7 +91,7 @@ fn sync_global_shortcuts(app: &AppHandle, enable: bool) {
         }
     });
 
-    let _ = gs.on_shortcut("Ctrl+Alt+Down", |app, _s, event| {
+    let _ = gs.on_shortcut("CommandOrControl+Alt+Down", |app, _s, event| {
         if event.state == ShortcutState::Pressed {
             let state = app.state::<AppState>();
             if let Ok(mut dev) = state.device.lock() {
@@ -99,7 +103,7 @@ fn sync_global_shortcuts(app: &AppHandle, enable: bool) {
         }
     });
 
-    let _ = gs.on_shortcut("Ctrl+Alt+I", |app, _s, event| {
+    let _ = gs.on_shortcut("CommandOrControl+Alt+I", |app, _s, event| {
         if event.state == ShortcutState::Pressed {
             let state = app.state::<AppState>();
             if let Ok(mut dev) = state.device.lock() {
@@ -189,9 +193,16 @@ fn soft_reset_usb_device(
     {
         crate::win32_native::restart_usb_device(vid, pid)?;
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        // macOS/Linux have no pnputil equivalent we can invoke without admin rights:
+        // closing and reopening the HID handle is enough to recover most stalled endpoints.
+        let _ = (vid, pid);
+    }
 
-    // Wait for Windows PnP to finish re-enumerating the restarted R20 USB interface (retry up to 3x).
-    std::thread::sleep(std::time::Duration::from_millis(1600));
+    // Give the USB endpoint time to come back (Windows PnP re-enumeration takes longer).
+    let reenumerate_wait_ms: u64 = if cfg!(target_os = "windows") { 1600 } else { 350 };
+    std::thread::sleep(std::time::Duration::from_millis(reenumerate_wait_ms));
     let mut last_err = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
@@ -480,6 +491,33 @@ fn preview_dsp_config(state: State<AppState>, dsp: DspConfig) -> String {
     render_apo_config(&dsp, &acoustic, dsp_enabled, None)
 }
 
+// ======================= Platform Capabilities =======================
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PlatformInfo {
+    pub os: String,
+    pub supports_pc_dsp: bool,
+    pub supports_music_rhythm: bool,
+    pub supports_ambilight: bool,
+    pub supports_media_color: bool,
+    pub supports_usb_restart: bool,
+}
+
+#[tauri::command]
+fn get_platform_info() -> PlatformInfo {
+    PlatformInfo {
+        os: std::env::consts::OS.to_string(),
+        // Equalizer APO system audio engine is Windows-only.
+        supports_pc_dsp: cfg!(target_os = "windows"),
+        // macOS system audio loopback capture is not implemented yet.
+        supports_music_rhythm: cfg!(target_os = "windows"),
+        supports_ambilight: cfg!(any(target_os = "windows", target_os = "macos")),
+        supports_media_color: cfg!(any(target_os = "windows", target_os = "macos")),
+        // Real USB re-enumeration (pnputil) is Windows-only; other platforms reopen the HID handle.
+        supports_usb_restart: cfg!(target_os = "windows"),
+    }
+}
+
 // ======================= Tauri Bootstrap =======================
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -547,8 +585,12 @@ pub fn run() {
                         app.exit(0);
                     }
                     _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
+                });
+            // On macOS a left click opens the native menu (standard menu bar app behavior),
+            // so only bind the click-to-show-window shortcut on other platforms.
+            #[cfg(not(target_os = "macos"))]
+            {
+                tray_builder = tray_builder.on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
@@ -563,13 +605,14 @@ pub fn run() {
                         }
                     }
                 });
+            }
 
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _ = tray_builder.build(app)?;
 
-            // Show main window only on normal manual launch; stay silently in tray on Windows autostart.
+            // Show main window only on normal manual launch; stay silently in the tray/menu bar on autostart.
             if !launched_by_autostart {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.show();
@@ -643,6 +686,7 @@ pub fn run() {
             open_apo_download,
             update_dsp_config,
             preview_dsp_config,
+            get_platform_info,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Edifier Studio");

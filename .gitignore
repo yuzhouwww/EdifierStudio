@@ -7,6 +7,10 @@ apo/
 # Rust / Tauri
 src-tauri/target/
 src-tauri/gen/
+src-tauri/Cargo.lock
+
+# WorkBuddy local memory / logs
+.workbuddy/
 
 # OS / Editor
 .DS_Store

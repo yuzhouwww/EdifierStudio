@@ -6,7 +6,7 @@ Edifier Studio 通过 **声明式 JSON Profile** 与 **抽象传输层 (`Transpo
 
 编译后的程序启动时会自动加载以下两处设备档案（同 `id` 外部优先覆盖内置）：
 1. 内置档案：`src-tauri/profiles/*.json`
-2. 用户热加载目录：`%APPDATA%\EdifierStudio\profiles\*.json`
+2. 用户热加载目录：`%APPDATA%\EdifierStudio\profiles\*.json`（macOS 为 `~/Library/Application Support/EdifierStudio/profiles/*.json`）
 
 ## 2. 如何探测新机型的 USB HID 参数
 

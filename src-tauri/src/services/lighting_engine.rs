@@ -225,6 +225,8 @@ impl Drop for WasapiCapture {
     }
 }
 
+// WASAPI-specific state is conditionally compiled, so non-Windows builds leave a few locals untouched.
+#[cfg_attr(not(target_os = "windows"), allow(unused_mut, unused_variables))]
 pub fn run_loop(
     stop: Arc<AtomicBool>,
     device: Arc<Mutex<DeviceManager>>,
@@ -378,7 +380,11 @@ pub fn run_loop(
                 if let Some(rgb) = cached_screen_rgb {
                     let _ = app.emit(
                         "ambilight-telemetry",
-                        AmbilightTelemetry { rgb, active: true },
+                        AmbilightTelemetry {
+                            rgb,
+                            active: true,
+                            status: None,
+                        },
                     );
                 } else {
                     let _ = app.emit(
@@ -386,6 +392,7 @@ pub fn run_loop(
                         AmbilightTelemetry {
                             rgb: [0, 0, 0],
                             active: false,
+                            status: crate::services::ambilight::platform_status(),
                         },
                     );
                 }

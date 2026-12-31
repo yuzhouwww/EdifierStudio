@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Speaker } from "lucide-react";
+import { IS_MAC_UA, type PlatformInfo } from "../types/edifier";
 
 interface TitleBarProps {
+  platform: PlatformInfo;
   onMaximizedChange?: (maximized: boolean) => void;
 }
 
-/** Native Windows 11 WinUI 3 Integrated TitleBar (32px height, 46x32 caption buttons) */
-export const TitleBar: React.FC<TitleBarProps> = ({ onMaximizedChange }) => {
+/** Native chromeless title bar: WinUI 3 caption buttons on Windows, native traffic lights overlay on macOS. */
+export const TitleBar: React.FC<TitleBarProps> = ({ platform, onMaximizedChange }) => {
   const [maximized, setMaximized] = useState(false);
+  const isMac = IS_MAC_UA || platform.os === "macos";
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -38,6 +41,30 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onMaximizedChange }) => {
       unlisten?.();
     };
   }, [onMaximizedChange]);
+
+  // macOS: the window uses an overlay title bar, so native traffic lights are drawn by AppKit
+  // in the top-left corner. We only reserve space for them and keep the strip draggable.
+  if (isMac) {
+    return (
+      <header
+        data-tauri-drag-region
+        className="h-7 shrink-0 bg-[#202020] flex items-center justify-between select-none"
+      >
+        <div
+          data-tauri-drag-region
+          className="flex items-center pl-[78px] pr-4 h-full min-w-0"
+        >
+          <span
+            data-tauri-drag-region
+            className="text-[12px] text-white/70 font-medium tracking-normal truncate"
+          >
+            Edifier Studio
+          </span>
+        </div>
+        <div data-tauri-drag-region className="flex-1 h-full" />
+      </header>
+    );
+  }
 
   const handleMinimize = () => {
     getCurrentWindow().minimize().catch(() => {});

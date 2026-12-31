@@ -207,7 +207,8 @@ impl ServiceManager {
             w.stop_and_join();
         }
 
-        if toggles.dynamic_loudness && toggles.pc_dsp_enabled {
+        // Dynamic loudness rides on Equalizer APO's low-volume filter updates and is Windows-only for now.
+        if cfg!(target_os = "windows") && toggles.dynamic_loudness && toggles.pc_dsp_enabled {
             if self.dynamic_loudness.is_none() {
                 let stop = Arc::new(AtomicBool::new(false));
                 let stop_clone = Arc::clone(&stop);
