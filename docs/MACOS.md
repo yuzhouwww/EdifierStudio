@@ -57,6 +57,21 @@ macOS 专属配置在 `src-tauri/tauri.macos.conf.json`（Tauri 会按平台自�
 本地构建的 `.app` 未签名 / 未公证：首次打开需右键 →「打开」，或执行
 `xattr -dr com.apple.quarantine "/Applications/Edifier Studio.app"`。
 
+## 排查：设备信息错乱 / 名称乱码 / 固件 unknown
+
+macOS 走 `hidapi`（IOKit）。R20 在空闲时可能推送 `CC EC` 主动上报帧，或上一轮超时留下迟到响应；若不做队列清理，下一次查询会把旧包当成响应，导致之后所有回复错位一位，表现为名称乱码、固件 `unknown`。
+
+当前实现（`protocol/transport.rs` 的 `fallback_hid`）已处理：
+- 每次发送前清空队列中的残留输入报告（`drain_pending_input`）；
+- 响应读取循环跳过 `CC EC` 主动上报帧，并按请求命令字匹配响应（错位包会被丢弃，最多等待 80ms 兜底）；
+- 与 Windows 一致的 MCU 发送节拍（`command_pacing_ms`）。
+
+仍异常时可在终端带日志启动排查原始帧：
+
+```bash
+EDIFIER_DEBUG_HID=1 "/Applications/Edifier Studio.app/Contents/MacOS/edifier-studio" 2>/tmp/edifier-hid.log
+```
+
 ## 后续路线
 
 1. **音乐律动**：接入 ScreenCaptureKit（macOS 13+）或 CoreAudio Process Tap（macOS 14.2+）实现系统音频回环采集，复用现有 FFT 与灯光引擎，无需改动协议层。

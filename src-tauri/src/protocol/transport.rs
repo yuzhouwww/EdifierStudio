@@ -64,13 +64,26 @@ pub fn scan_usb_hid(registry: &ProfileRegistry) -> Vec<DiscoveredDevice> {
 }
 
 /// Minimum MCU pacing gap for commands that commit to flash / DSP vs fast queries.
-#[cfg(target_os = "windows")]
 fn command_pacing_ms(cmd: u8) -> u64 {
     match cmd {
         0x44 | 0xC4 | 0x62 | 0xBC | 0x87 | 0xD1 | 0xD2 | 0xD6 => 32,
         0x6B => 22,
         _ => 15,
     }
+}
+
+/// True for unsolicited status pushes (`CC EC ...`) the R20 MCU may emit while idle.
+/// They are not replies to any request and must never be matched to a pending query.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub(crate) fn is_unsolicited_push(codec: &EdifierCodec, data: &[u8]) -> bool {
+    let frame = match codec.rx_report_id {
+        Some(rid) => match data.first() {
+            Some(&b) if b == rid => &data[1..],
+            _ => return false,
+        },
+        None => data,
+    };
+    frame.len() >= 2 && frame[0] == 0xCC && frame[1] == codec.rx_magic[1]
 }
 
 // ======================= Windows Native Clean Overlapped HID Transport =======================
@@ -426,10 +439,22 @@ mod fallback_hid {
     use super::*;
     use hidapi::HidDevice;
     use std::ffi::CString;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use std::sync::OnceLock;
+
+    /// Set `EDIFIER_DEBUG_HID=1` to log raw HID exchange summaries to stderr (troubleshooting).
+    fn debug_hid_enabled() -> bool {
+        static FLAG: OnceLock<bool> = OnceLock::new();
+        *FLAG.get_or_init(|| std::env::var("EDIFIER_DEBUG_HID").map(|v| v == "1").unwrap_or(false))
+    }
 
     pub struct UsbHidTransport {
         device: HidDevice,
         codec: EdifierCodec,
+        last_tx: Instant,
+        min_next_gap_ms: u64,
     }
 
     impl UsbHidTransport {
@@ -442,7 +467,123 @@ mod fallback_hid {
             Ok(Self {
                 device,
                 codec: profile.transport.build_codec(),
+                last_tx: Instant::now() - Duration::from_secs(1),
+                min_next_gap_ms: 0,
             })
+        }
+
+        /// Same MCU pacing as the Windows transport so rapid refresh sequences never overrun the speaker.
+        fn pace(&mut self, cmd: u8) {
+            let elapsed = self.last_tx.elapsed();
+            let required = Duration::from_millis(self.min_next_gap_ms);
+            if elapsed < required {
+                thread::sleep(required - elapsed);
+            }
+            self.last_tx = Instant::now();
+            self.min_next_gap_ms = command_pacing_ms(cmd);
+        }
+
+        /// Discards stale replies and unsolicited status pushes queued while the transport was idle.
+        /// Without this, the reply to the next query would consume an old packet and every following
+        /// response would be shifted by one (garbled device name, firmware `unknown`, wrong state).
+        fn drain_pending_input(&self) {
+            let mut buf = vec![0u8; self.codec.report_len.max(64)];
+            for _ in 0..32 {
+                match self.device.read_timeout(&mut buf, 0) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => continue,
+                }
+            }
+        }
+
+        /// Clean request/response exchange: drain → pace → write → read until the reply for
+        /// `cmd` arrives, skipping unsolicited pushes and stale replies addressed to other commands.
+        fn exchange(
+            &mut self,
+            cmd: u8,
+            payload: &[u8],
+            timeout_ms: i32,
+        ) -> Result<EdifierPacket, String> {
+            self.pace(cmd);
+            self.drain_pending_input();
+
+            let frame = self.codec.encode_hid(cmd, payload);
+            if debug_hid_enabled() {
+                eprintln!(
+                    "[hid] tx cmd=0x{cmd:02X} len={} payload={:02X?}",
+                    frame.len(),
+                    payload
+                );
+            }
+            self.device
+                .write(&frame)
+                .map_err(|e| format!("HID 写入失败 (0x{cmd:02X}): {e}"))?;
+
+            let total = Duration::from_millis(timeout_ms.max(80) as u64);
+            let deadline = Instant::now() + total;
+            let mut buf = vec![0u8; self.codec.report_len.max(64)];
+            let mut first_non_matching: Option<(EdifierPacket, Instant)> = None;
+            let mut last_decode_err: Option<String> = None;
+
+            loop {
+                let now = Instant::now();
+                let mut wait_deadline = deadline;
+                if let Some((_, seen_at)) = &first_non_matching {
+                    // A reply for another command is most likely stale; give the real reply
+                    // a short grace period, then keep the old behaviour of returning what we saw.
+                    wait_deadline = wait_deadline.min(*seen_at + Duration::from_millis(80));
+                }
+                if now >= wait_deadline {
+                    break;
+                }
+                let remain_ms = wait_deadline
+                    .duration_since(now)
+                    .as_millis()
+                    .clamp(1, i32::MAX as u128) as i32;
+                let n = self
+                    .device
+                    .read_timeout(&mut buf, remain_ms)
+                    .map_err(|e| format!("HID 读取失败 (0x{cmd:02X}): {e}"))?;
+                if n == 0 {
+                    break;
+                }
+
+                let data = &buf[..n];
+                if debug_hid_enabled() {
+                    let head = &data[..data.len().min(16)];
+                    eprintln!(
+                        "[hid] rx expected=0x{cmd:02X} n={n} head={:02X?} push={}",
+                        head,
+                        is_unsolicited_push(&self.codec, data)
+                    );
+                }
+                if is_unsolicited_push(&self.codec, data) {
+                    continue;
+                }
+                let pkt = match self.codec.decode_hid(data) {
+                    Ok(pkt) => pkt,
+                    Err(e) => {
+                        // Keep waiting for a well-formed reply to this command; a single corrupt
+                        // frame (e.g. a leftover reply) must not poison the whole refresh sequence.
+                        last_decode_err = Some(format!("响应帧解析失败 (0x{cmd:02X}): {e}"));
+                        continue;
+                    }
+                };
+                if pkt.cmd == cmd {
+                    return Ok(pkt);
+                }
+                if first_non_matching.is_none() {
+                    first_non_matching = Some((pkt, Instant::now()));
+                }
+            }
+
+            if let Some((pkt, _)) = first_non_matching {
+                return Ok(pkt);
+            }
+            if let Some(err) = last_decode_err {
+                return Err(err);
+            }
+            Err(format!("设备响应超时 (0x{cmd:02X})"))
         }
     }
 
@@ -453,35 +594,20 @@ mod fallback_hid {
             payload: &[u8],
             timeout_ms: i32,
         ) -> Result<EdifierPacket, String> {
-            let frame = self.codec.encode_hid(cmd, payload);
-            self.device
-                .write(&frame)
-                .map_err(|e| format!("HID 写入失败 (0x{cmd:02X}): {e}"))?;
-            let mut buf = vec![0u8; self.codec.report_len];
-            let n = self
-                .device
-                .read_timeout(&mut buf, timeout_ms)
-                .map_err(|e| format!("HID 读取失败 (0x{cmd:02X}): {e}"))?;
-            if n == 0 {
-                return Err(format!("设备响应超时 (0x{cmd:02X})"));
-            }
-            self.codec
-                .decode_hid(&buf[..n])
-                .map_err(|e| format!("响应帧解析失败 (0x{cmd:02X}): {e}"))
+            self.exchange(cmd, payload, timeout_ms)
         }
 
         fn send_only(&mut self, cmd: u8, payload: &[u8]) -> Result<(), String> {
-            let frame = self.codec.encode_hid(cmd, payload);
-            self.device
-                .write(&frame)
-                .map_err(|e| format!("HID 写入失败 (0x{cmd:02X}): {e}"))?;
-            let mut buf = vec![0u8; self.codec.report_len];
-            let _ = self.device.read_timeout(&mut buf, 40);
-            Ok(())
+            // Wait for the reply (~2ms) and consume it so no stale packet is left in the queue.
+            self.exchange(cmd, payload, 60).map(|_| ())
         }
 
         fn transport_name(&self) -> &'static str {
-            "USB HID"
+            if cfg!(target_os = "macos") {
+                "USB HID (IOKit)"
+            } else {
+                "USB HID"
+            }
         }
     }
 }
@@ -525,5 +651,23 @@ impl Transport for BleGattTransportStub {
 
     fn transport_name(&self) -> &'static str {
         "BLE GATT"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_unsolicited_push_frames() {
+        let codec = EdifierCodec::r20_default();
+        // Push frame: report id 0x2F followed by the unsolicited-push magic `CC EC`.
+        let mut frame = vec![0x2F, 0xCC, 0xEC, 0x66, 0x00, 0x02, 0x10, 0x10];
+        assert!(is_unsolicited_push(&codec, &frame));
+        // A regular reply frame (`BB EC`) must not be treated as a push.
+        frame[1] = 0xBB;
+        assert!(!is_unsolicited_push(&codec, &frame));
+        // Wrong report id is never a push.
+        assert!(!is_unsolicited_push(&codec, &[0x2E, 0xCC, 0xEC]));
     }
 }
