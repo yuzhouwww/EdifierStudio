@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 use crate::config::AppConfig;
@@ -874,7 +874,52 @@ mod mac_media {
 }
 
 #[cfg(target_os = "macos")]
+fn resolve_mac_app_identity(pid: Option<i32>, bundle_id: &str) -> (String, String) {
+    let bundle = bundle_id.trim();
+    let (display_name, exec_name) = pid
+        .and_then(crate::macos_native::app_info_for_pid)
+        .unwrap_or_else(|| (String::new(), String::new()));
+    let display = if !display_name.is_empty() {
+        display_name
+    } else if !bundle.is_empty() {
+        bundle.to_string()
+    } else {
+        "正在播放".to_string()
+    };
+    let app_id = if !bundle.is_empty() {
+        bundle.to_string()
+    } else if !exec_name.is_empty() {
+        exec_name
+    } else {
+        "NowPlaying".to_string()
+    };
+    (display, app_id)
+}
+
+#[cfg(target_os = "macos")]
 fn list_active_sessions_macos() -> Vec<MediaSessionInfo> {
+    // Preferred: bundled mediaremote-adapter (works on macOS 15.4+ where direct MediaRemote is blocked).
+    if crate::services::macos_media::is_available() {
+        match crate::services::macos_media::fetch(false) {
+            Ok(Some(track)) => {
+                let (display_name, app_id) =
+                    resolve_mac_app_identity(track.pid, &track.bundle_id);
+                return vec![MediaSessionInfo {
+                    app_id,
+                    display_name,
+                    status: if track.playing { "playing" } else { "paused" }.to_string(),
+                    title: track.title,
+                    artist: track.artist,
+                    has_thumbnail: true,
+                }];
+            }
+            Ok(None) => return Vec::new(),
+            Err(_) => {
+                // Fall through to the legacy direct MediaRemote path below.
+            }
+        }
+    }
+
     let Some(np) = mac_media::now_playing() else {
         return Vec::new();
     };
@@ -894,6 +939,168 @@ fn list_active_sessions_macos() -> Vec<MediaSessionInfo> {
 
 #[cfg(target_os = "macos")]
 fn run_macos_now_playing_loop(
+    stop: Arc<AtomicBool>,
+    config: Arc<Mutex<AppConfig>>,
+    shared: Arc<Mutex<SharedMediaColor>>,
+    app: AppHandle,
+) {
+    if crate::services::macos_media::is_available() {
+        run_macos_adapter_loop(stop, config, shared, app);
+    } else {
+        run_macos_media_remote_loop(stop, config, shared, app);
+    }
+}
+
+/// macOS >= 15.4 path: poll the bundled mediaremote-adapter (metadata first, cover art on demand).
+#[cfg(target_os = "macos")]
+fn run_macos_adapter_loop(
+    stop: Arc<AtomicBool>,
+    config: Arc<Mutex<AppConfig>>,
+    shared: Arc<Mutex<SharedMediaColor>>,
+    app: AppHandle,
+) {
+    use crate::services::macos_media;
+
+    let mut cached_key = String::new();
+    let mut cached_colors: Option<([u8; 3], [u8; 3])> = None;
+    let mut last_art_attempt = Instant::now() - Duration::from_secs(10);
+
+    while !stop.load(Ordering::Relaxed) {
+        let media_cfg = { config.lock().unwrap().media_color.clone() };
+        let target_filter = media_cfg.target_app.trim().to_ascii_lowercase();
+        let sat_quant = (media_cfg.saturation_boost * 20.0).round() as i32;
+
+        let mut adapter_err: Option<String> = None;
+        let selected = match macos_media::fetch(false) {
+            Ok(Some(track)) => {
+                let (display_name, app_id) = resolve_mac_app_identity(track.pid, &track.bundle_id);
+                let app_low = app_id.to_ascii_lowercase();
+                let display_low = display_name.to_ascii_lowercase();
+                let accepted = target_filter.is_empty()
+                    || app_low == target_filter
+                    || display_low == target_filter
+                    || app_low.contains(&target_filter)
+                    || display_low.contains(&target_filter);
+                if accepted {
+                    Some((track, display_name, app_id))
+                } else {
+                    None
+                }
+            }
+            Ok(None) => None,
+            Err(e) => {
+                adapter_err = Some(e);
+                None
+            }
+        };
+
+        let telemetry = if let Some((track, display_name, app_id)) = selected {
+            let playing = track.playing;
+            let title = track.title;
+            let artist = track.artist;
+
+            let track_key = format!(
+                "{app_id}|{}|{}|{}|{sat_quant}",
+                track.content_id, title, artist
+            );
+            let key_changed = track_key != cached_key;
+            // Retry artwork fetch for the same track if it was not ready right after a switch.
+            let retry_art =
+                cached_colors.is_none() && playing && last_art_attempt.elapsed() >= Duration::from_secs(3);
+            if key_changed || retry_art {
+                last_art_attempt = Instant::now();
+                cached_key = track_key;
+                cached_colors = match macos_media::fetch(true) {
+                    Ok(Some(full)) => full.artwork.as_deref().and_then(|art| {
+                        macos_media::decode_artwork_colors(art, media_cfg.saturation_boost)
+                    }),
+                    _ => None,
+                };
+            }
+
+            let (has_color, primary_rgb, accent_rgb) = match cached_colors {
+                Some((p, a)) => (true, p, a),
+                None => (false, [0, 0, 0], [0, 0, 0]),
+            };
+
+            {
+                let mut g = shared.lock().unwrap();
+                g.primary_rgb = primary_rgb;
+                g.accent_rgb = accent_rgb;
+                g.has_color = has_color;
+                g.playing = playing;
+                g.app_id = app_id.clone();
+                g.title = title.clone();
+                g.artist = artist.clone();
+            }
+
+            let status = if !has_color {
+                if title.is_empty() {
+                    format!("{display_name} 暂无歌曲封面信息")
+                } else {
+                    format!("{display_name} 当前歌曲无封面图，已自动回退")
+                }
+            } else if playing {
+                format!("正在同步 {display_name} 歌曲封面主题色")
+            } else {
+                format!("{display_name} 已暂停")
+            };
+
+            MediaColorTelemetry {
+                primary_rgb,
+                accent_rgb,
+                has_color,
+                playing,
+                app_id,
+                title,
+                artist,
+                status,
+            }
+        } else {
+            cached_key.clear();
+            cached_colors = None;
+            {
+                let mut g = shared.lock().unwrap();
+                *g = SharedMediaColor::default();
+            }
+            let status = if let Some(err) = &adapter_err {
+                format!("读取正在播放信息失败: {err}")
+            } else if target_filter.is_empty() {
+                "未检测到正在播放的媒体，请先在音乐 / Spotify 等应用中播放".to_string()
+            } else {
+                format!("未检测到「{}」播放会话", media_cfg.target_app.trim())
+            };
+            MediaColorTelemetry {
+                primary_rgb: [0, 0, 0],
+                accent_rgb: [0, 0, 0],
+                has_color: false,
+                playing: false,
+                app_id: String::new(),
+                title: String::new(),
+                artist: String::new(),
+                status,
+            }
+        };
+
+        let _ = app.emit("media-color-telemetry", telemetry);
+
+        for _ in 0..10 {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    // Clear shared state cleanly on stop.
+    if let Ok(mut g) = shared.lock() {
+        *g = SharedMediaColor::default();
+    }
+}
+
+/// Legacy macOS < 15.4 path: direct MediaRemote.framework queries.
+#[cfg(target_os = "macos")]
+fn run_macos_media_remote_loop(
     stop: Arc<AtomicBool>,
     config: Arc<Mutex<AppConfig>>,
     shared: Arc<Mutex<SharedMediaColor>>,

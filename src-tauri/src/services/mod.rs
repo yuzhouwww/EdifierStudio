@@ -16,6 +16,8 @@ pub mod lighting_engine;
 pub mod loudness;
 #[cfg(target_os = "macos")]
 pub mod macos_audio;
+#[cfg(target_os = "macos")]
+pub mod macos_media;
 pub mod media_color;
 pub mod music_rhythm;
 

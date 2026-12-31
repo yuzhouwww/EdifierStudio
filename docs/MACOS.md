@@ -13,7 +13,7 @@ Edifier Studio 的核心是 USB HID 协议直连音箱，这部分与操作系�
 | 开机自启（静默到菜单栏） | ✅ | `tauri-plugin-autostart` LaunchAgent，参数 `--autostart` |
 | 全局快捷键 | ✅ | `CommandOrControl+Alt+Up/Down/I`（macOS 为 ⌘ + ⌥ + ↑ / ↓ / I） |
 | 屏幕光同步（Ambilight） | ✅ | CoreGraphics `CGDisplayCreateImage` + 32×18 离屏缩放，需「屏幕录制」权限 |
-| 歌曲封面取色 | ✅ | 私有框架 `MediaRemote`（`dlopen`）+ `image` 解码封面缩略图；失败自动回退 |
+| 歌曲封面取色 | ✅ | 内置 [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter)（BSD-3-Clause）：借道系统 `/usr/bin/perl` 绕过 macOS 15.4+ 的 MediaRemote 权限限制，读取全系统正在播放信息与封面（base64），`image` 解码缩略图；旧系统回退直连 `MediaRemote` |
 | 场景联动（按前台应用切换） | ✅ | `NSWorkspace.frontmostApplication`，按可执行文件名匹配（如 `Spotify`、`Music`） |
 | 音乐律动（系统音频回环 + FFT） | ✅ | ScreenCaptureKit 仅音频流（48 kHz 立体声，排除本进程音频）混为单声道送入现有 FFT；需「屏幕录制」权限，macOS 13+ |
 | 电脑音效增强（Equalizer APO / PEQ / 动态等响度） | ❌ 不适用 | Equalizer APO 是 Windows 音频引擎；macOS 暂用「音箱均衡器」写入硬件 EQ 替代 |
@@ -22,7 +22,7 @@ Edifier Studio 的核心是 USB HID 协议直连音箱，这部分与操作系�
 ## 权限与首次使用
 
 1. **屏幕光同步 / 音乐律动**：首次开启时触发系统授权弹窗；未授权时到 `系统设置 → 隐私与安全性 → 屏幕与系统录音` 勾选 Edifier Studio，按提示重启应用。音乐律动与屏幕光同步共用这一权限。
-2. **歌曲封面取色**：使用私有 `MediaRemote` 读取系统「正在播放」信息，无需额外授权；该接口可能随 macOS 版本失效，失效时状态栏会给出提示并自动回退到屏幕取色 / 默认配色。
+2. **歌曲封面取色**：使用内置的 `mediaremote-adapter`（`src-tauri/resources/mediaremote-adapter/`，含 Perl 脚本与通用架构 `MediaRemoteAdapter.framework`）读取系统「正在播放」信息与封面，无需额外授权，支持任意向系统上报 Now Playing 的播放器（MyGo Music、Apple Music、Spotify、浏览器等）；若适配器不可用会回退直连 MediaRemote，失败时状态栏给出提示并自动回退到屏幕取色 / 默认配色。
 3. **应用联动**：仅读取前台应用的可执行文件名，不读取窗口内容。
 
 ## 构建

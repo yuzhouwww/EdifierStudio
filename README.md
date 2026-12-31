@@ -87,7 +87,7 @@ Edifier Studio 采用 **Transport 抽象层 (`UsbHid` / 预留 `BleGatt`) + 声�
 | USB HID 硬件控制（音量 / 输入源 / 6 段硬件 EQ / 灯效 / 声道 / 提示音 / 定时关机） | ✅ |
 | 菜单栏托盘、开机自启（LaunchAgent）、全局快捷键（⌘ + ⌥ + ↑ / ↓ / I） | ✅ |
 | 屏幕光同步（CoreGraphics，需「屏幕录制」权限） | ✅ |
-| 歌曲封面取色（MediaRemote，失败自动回退） | ✅ |
+| 歌曲封面取色（内置 mediaremote-adapter，失败自动回退） | ✅ |
 | 场景联动（NSWorkspace 前台应用匹配） | ✅ |
 | 音乐律动（ScreenCaptureKit 系统音频回环 + FFT） | ✅（需「屏幕录制」权限，macOS 13+） |
 | 电脑音效增强（Equalizer APO）、动态等响度 | ❌ 仅 Windows（macOS 用硬件 EQ 替代） |
