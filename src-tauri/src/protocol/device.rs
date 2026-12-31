@@ -495,21 +495,69 @@ impl DeviceManager {
     }
 
     pub fn set_input_source(&mut self, source_id: u8) -> Result<(), String> {
-        let (supported, cmd) = {
+        let (supported, query_cmd, set_cmd, table_id) = {
             let (profile, _) = self.ensure_transport()?;
-            (
-                profile.capabilities.input_sources.supported,
-                profile.capabilities.input_sources.set_cmd,
-            )
+            let cap = &profile.capabilities.input_sources;
+            (cap.supported, cap.query_cmd, cap.set_cmd, cap.table_id)
         };
         if !supported {
             return Err("当前设备不支持输入源切换".to_string());
         }
-        let _ = self.send_with_reconnect(cmd, &[source_id], 300)?;
-        if let Some(snap) = self.last_snapshot.as_mut() {
-            snap.input_source = source_id;
+
+        // Do not trust an ACK alone: some firmware accepts the command but ignores it when the
+        // payload shape differs (documented 1-byte `[source_id]` vs table-prefixed `[04, source]`).
+        // Send, read the input source back, and only report success once the speaker confirms it.
+        let candidates: [Vec<u8>; 2] = [vec![source_id], vec![table_id, source_id]];
+        let mut last_err = String::from("输入源切换失败");
+        for payload in candidates {
+            match self.send_with_reconnect(set_cmd, &payload, 300) {
+                Ok(_) => {}
+                Err(e) => {
+                    last_err = e;
+                    continue;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            match self.wait_for_input_source(query_cmd, source_id) {
+                Ok(()) => {
+                    if let Some(snap) = self.last_snapshot.as_mut() {
+                        snap.input_source = source_id;
+                    }
+                    return Ok(());
+                }
+                Err(e) => last_err = e,
+            }
         }
-        Ok(())
+        Err(last_err)
+    }
+
+    fn query_input_source(&mut self, query_cmd: u8) -> Option<u8> {
+        self.ensure_transport().ok()?;
+        let transport = self.transport.as_mut()?;
+        transport
+            .send_and_recv(query_cmd, &[], 250)
+            .ok()
+            .and_then(|p| p.payload.last().copied())
+    }
+
+    /// Polls the input source briefly until the speaker reports `expected` (MCU applies routing
+    /// asynchronously, so the first read-back can still show the previous source).
+    fn wait_for_input_source(&mut self, query_cmd: u8, expected: u8) -> Result<(), String> {
+        let mut last_seen: Option<u8> = None;
+        for attempt in 0..3 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            match self.query_input_source(query_cmd) {
+                Some(cur) if cur == expected => return Ok(()),
+                Some(cur) => last_seen = Some(cur),
+                None => {}
+            }
+        }
+        Err(match last_seen {
+            Some(cur) => format!("音箱未确认输入源切换（当前仍为 {cur}）"),
+            None => "切换后无法读取音箱输入源状态".to_string(),
+        })
     }
 
     pub fn set_eq_mode(&mut self, mode_id: u8) -> Result<(), String> {
