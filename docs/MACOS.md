@@ -52,7 +52,8 @@ npx tauri build --bundles app
 
 macOS 专属配置在 `src-tauri/tauri.macos.conf.json`（Tauri 会按平台自动合并）：
 - 窗口使用 `titleBarStyle: "Overlay"` + `hiddenTitle: true`，保留原生红黄绿交通灯，前端 `TitleBar` 仅预留 78px 左侧空间并负责拖拽；
-- 打包目标为 `app` + `dmg`，图标使用 `icons/icon.icns`（由 256px 源图生成，后续可替换为 1024px 设计稿）。
+- 打包目标为 `app` + `dmg`，图标使用 `icons/icon.icns`（由 256px 源图生成，后续可替换为 1024px 设计稿）；
+- 菜单栏图标使用 `icons/tray-template.png`（44×44 黑色 + Alpha 模板图，由应用图标 `128x128@2x.png` 的光环与中心圆点提取重绘：主光环 + 中心圆点 + 淡外环），通过 `icon_templated` 交给系统按浅/深色菜单栏与高亮状态自动着色；其他平台仍用应用图标。
 
 本地构建默认会被 Tauri 以临时签名（ad-hoc）处理，每次重新编译后二进制的 CDHash 都会变化，macOS TCC 会把新构建当成一个全新的 App，导致「屏幕录制 / 系统音频」授权失效并每次重建后重复弹窗。本地部署时用固定的 Apple Development 证书重签即可让授权跨构建保留：
 

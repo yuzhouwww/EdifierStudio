@@ -607,6 +607,20 @@ pub fn run() {
                 });
             }
 
+            // macOS: draw the menu bar icon as a monochrome template glyph so the system tints it
+            // for light/dark menu bars and highlight states. Other platforms keep the app icon.
+            #[cfg(target_os = "macos")]
+            match tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png")) {
+                Ok(tray_icon) => {
+                    tray_builder = tray_builder.icon_templated(tray_icon);
+                }
+                Err(_) => {
+                    if let Some(icon) = app.default_window_icon() {
+                        tray_builder = tray_builder.icon(icon.clone());
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
