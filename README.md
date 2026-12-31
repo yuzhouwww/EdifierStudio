@@ -48,7 +48,7 @@
 | :--- | :---: | :---: | :--- |
 | 设备名 / 固件 / MAC | `0xC9` / `0xC6` / `0xC8` | — | 只读返回 UTF-8 / `[major, minor, patch]` / 6B MAC |
 | 硬件音量 | `0x66` (`[max, cur]`) | `0x67` | `[level]` (`0x00..0x10`) |
-| 输入源 | `0x61` (`[04, src]`) | `0x62` | `[source_id]` (`0x01`=蓝牙, `0x02`=USB 声卡) |
+| 输入源 | `0x61` (`[04, src]`) | `0x62` | `[0x04, source_id]` (`0x01`=蓝牙, `0x02`=USB 声卡，带 table_id 前缀；macOS 实测生效) |
 | EQ 模式 | `0xC3` | `0xC4` | `[mode_id]` (`0`=音乐, `1`=游戏, `2`=电影, `3`=DIY) |
 | 6 段自定义频点 EQ | `0x43` | `0x44` | `[band_idx, freq_hi, freq_lo, gain_raw]` (`gain_raw = dB + 6`) |
 | RGB 氛围灯效 | `0x6A` | `0x6B` | `[0x16, mode, R, G, B, brightness, speed]`（Mode `04` 实测单包即亮，RTT 2.2 ms） |
