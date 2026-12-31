@@ -2,7 +2,7 @@
 
 > **超轻量、免账号、模块化旗舰级漫步者桌面音箱控制台**（基于 **Tauri v2 + Rust + React/TypeScript**）  
 > Ultra-lightweight (~12 MB) native Windows acoustic & RGB controller for **EDIFIER R20** and extensible Edifier USB HID / BLE speakers — replacing the bloated 1.1 GB official TempoHub app.  
-> macOS 适配进行中（分支 `feat/macos-support`，需要 macOS 13+），支持范围与限制见 [docs/MACOS.md](docs/MACOS.md)。
+> macOS 版本已在 **MacBook Pro M1 Pro + EDIFIER R20** 上实测（分支 `feat/macos-support`，需要 macOS 13+）；各功能验证状态见下文「macOS 支持」表格。
 
 [![Build Windows EXE](https://img.shields.io/badge/Build-GitHub%20Actions%20Windows%20x64-amber?style=flat-square)](#编译与下载)
 [![Build macOS App](https://img.shields.io/badge/Build-GitHub%20Actions-macOS%20arm64-lightgrey?style=flat-square)](#编译与下载)
@@ -78,20 +78,41 @@ Edifier Studio 采用 **Transport 抽象层 (`UsbHid` / 预留 `BleGatt`) + 声�
 
 ---
 
-## macOS 适配状态
+## macOS 支持
 
-> 详细说明、权限指引与后续路线见 [docs/MACOS.md](docs/MACOS.md)。
+分支：`feat/macos-support`（需要 macOS 13+）。核心 USB HID 直连协议与 Windows 完全一致，macOS 适配主要替换系统级能力（屏幕取色、媒体封面、前台应用、菜单栏、快捷键、打包）。
 
-| 能力 | macOS |
+**实测环境**：MacBook Pro M1 Pro（macOS 27.3.1），通过 USB 连接 EDIFIER R20。
+
+### 适配进度
+
+| 功能 | 状态 |
 | :--- | :---: |
-| USB HID 硬件控制（音量 / 输入源 / 6 段硬件 EQ / 灯效 / 声道 / 提示音 / 定时关机） | ✅ |
-| 菜单栏托盘、开机自启（LaunchAgent）、全局快捷键（⌘ + ⌥ + ↑ / ↓ / I） | ✅ |
-| 屏幕光同步（CoreGraphics，需「屏幕录制」权限） | ✅ |
-| 歌曲封面取色（内置 mediaremote-adapter，失败自动回退） | ✅ |
-| 场景联动（NSWorkspace 前台应用匹配） | ✅ |
-| 音乐律动（ScreenCaptureKit 系统音频回环 + FFT） | ✅（需「屏幕录制」权限，macOS 13+） |
-| 电脑音效增强（Equalizer APO）、动态等响度 | ❌ 仅 Windows（macOS 用硬件 EQ 替代） |
-| USB 软重置 | ⚠️ 降级为断开重连 HID 句柄 |
+| 设备扫描与连接 | ✅ 已验证 |
+| 硬件音量滑块 | ✅ 已验证 |
+| 输入源切换（USB / 蓝牙） | ✅ 已验证 |
+| 左右声道互换 | ✅ 已验证 |
+| 蓝牙连接提示音 | ✅ 已验证 |
+| 内置灯光模式（流光 / 内置律动 / 潮汐 / 纯色 / 呼吸 / 波浪 / 关闭） | ✅ 已验证 |
+| 灯光颜色 / 亮度 / 速度调节 | ✅ 已验证 |
+| 音乐律动（系统音频回环 + FFT） | ✅ 已验证 |
+| 歌曲封面取色 | ✅ 已验证 |
+| 屏幕光同步（Ambilight） | ✅ 已验证 |
+| 菜单栏图标（模板图适配） | ✅ 已验证 |
+| 定时关机 | 未测试 |
+| EQ 模式切换（音乐 / 游戏 / 电影 / 自定义） | 未测试 |
+| 6 段硬件 EQ | 未测试 |
+| EQ 自定义预设（保存 / 删除 / 导入 / 导出） | 未测试 |
+| 场景联动（按前台应用切换） | 未测试 |
+| 菜单栏菜单（打开主界面 / 输入源 USB / 输入源蓝牙 / 退出） | 未测试 |
+| 开机自启动（静默到菜单栏） | 未测试 |
+| 全局快捷键（⌘ + ⌥ + ↑ / ↓ / I） | 未测试 |
+| 后台自动重连 | 未测试 |
+| 防休眠保活 | 未测试 |
+| 自定义设备档案目录热加载 | 未测试 |
+| USB 软重置 | 未测试（降级实现） |
+| 电脑音效增强（Equalizer APO / PEQ） | 不适用（仅 Windows） |
+| 动态等响度 | 不适用（仅 Windows） |
 
 ---
 
@@ -110,7 +131,7 @@ npm install
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 npx tauri build                          # Windows
-npx tauri build --bundles app            # macOS (.app；DMG 打包见 docs/MACOS.md)
+npx tauri build --bundles dmg
 ```
 
 ---
