@@ -15,19 +15,19 @@ Edifier Studio 的核心是 USB HID 协议直连音箱，这部分与操作系�
 | 屏幕光同步（Ambilight） | ✅ | CoreGraphics `CGDisplayCreateImage` + 32×18 离屏缩放，需「屏幕录制」权限 |
 | 歌曲封面取色 | ✅ | 私有框架 `MediaRemote`（`dlopen`）+ `image` 解码封面缩略图；失败自动回退 |
 | 场景联动（按前台应用切换） | ✅ | `NSWorkspace.frontmostApplication`，按可执行文件名匹配（如 `Spotify`、`Music`） |
-| 音乐律动（系统音频回环 + FFT） | ⏳ 待实现 | 需 ScreenCaptureKit 或 CoreAudio Process Tap 采集系统输出；UI 已禁用并说明 |
+| 音乐律动（系统音频回环 + FFT） | ✅ | ScreenCaptureKit 仅音频流（48 kHz 立体声，排除本进程音频）混为单声道送入现有 FFT；需「屏幕录制」权限，macOS 13+ |
 | 电脑音效增强（Equalizer APO / PEQ / 动态等响度） | ❌ 不适用 | Equalizer APO 是 Windows 音频引擎；macOS 暂用「音箱均衡器」写入硬件 EQ 替代 |
 | USB 软重置 | ⚠️ 降级 | macOS 无 `pnputil` 等价物，按钮改为关闭并重新打开 HID 句柄 |
 
 ## 权限与首次使用
 
-1. **屏幕光同步**：首次开启时触发系统授权弹窗；未授权时到 `系统设置 → 隐私与安全性 → 屏幕与系统录音` 勾选 Edifier Studio，按提示重启应用。
+1. **屏幕光同步 / 音乐律动**：首次开启时触发系统授权弹窗；未授权时到 `系统设置 → 隐私与安全性 → 屏幕与系统录音` 勾选 Edifier Studio，按提示重启应用。音乐律动与屏幕光同步共用这一权限。
 2. **歌曲封面取色**：使用私有 `MediaRemote` 读取系统「正在播放」信息，无需额外授权；该接口可能随 macOS 版本失效，失效时状态栏会给出提示并自动回退到屏幕取色 / 默认配色。
 3. **应用联动**：仅读取前台应用的可执行文件名，不读取窗口内容。
 
 ## 构建
 
-前置：macOS 11+、Xcode Command Line Tools、Rust stable、Node.js 22。
+前置：macOS 13+（ScreenCaptureKit 音频回环要求）、Xcode Command Line Tools、Rust stable、Node.js 22。
 
 ```bash
 npm install
@@ -66,16 +66,15 @@ macOS 走 `hidapi`（IOKit）。R20 在空闲时可能推送 `CC EC` 主动上�
 - 响应读取循环跳过 `CC EC` 主动上报帧，并按请求命令字匹配响应（错位包会被丢弃，最多等待 80ms 兜底）；
 - 与 Windows 一致的 MCU 发送节拍（`command_pacing_ms`）。
 
-仍异常时可在终端带日志启动排查原始帧：
+仍异常时可在终端带日志启动排查原始帧（音乐律动音频回调可加 `EDIFIER_DEBUG_AUDIO=1`）：
 
 ```bash
-EDIFIER_DEBUG_HID=1 "/Applications/Edifier Studio.app/Contents/MacOS/edifier-studio" 2>/tmp/edifier-hid.log
+EDIFIER_DEBUG_HID=1 EDIFIER_DEBUG_AUDIO=1 "/Applications/Edifier Studio.app/Contents/MacOS/edifier-studio" 2>/tmp/edifier-hid.log
 ```
 
 ## 后续路线
 
-1. **音乐律动**：接入 ScreenCaptureKit（macOS 13+）或 CoreAudio Process Tap（macOS 14.2+）实现系统音频回环采集，复用现有 FFT 与灯光引擎，无需改动协议层。
-2. **系统级 DSP**：评估 AudioUnit 局部处理、HAL 插件或虚拟声卡（BlackHole）方案，替代 Equalizer APO 的桌面补偿 / PEQ / 动态等响度。
-3. **真正的 USB 重置**：通过 IOKit `IOUSBDeviceInterface::USBDeviceReEnumerate` 实现免管理员权限的设备重启。
-4. **分发**：Developer ID 签名 + 公证（notarization），并评估 App Sandbox 对 HID / 屏幕录制的影响。
-5. **Intel 构建**：当前 CI 仅产出 Apple Silicon（`macos-14`）；如需 x86_64 可增加 `x86_64-apple-darwin` 目标或使用 `macos-13` runner。
+1. **系统级 DSP**：评估 AudioUnit 局部处理、HAL 插件或虚拟声卡（BlackHole）方案，替代 Equalizer APO 的桌面补偿 / PEQ / 动态等响度。
+2. **真正的 USB 重置**：通过 IOKit `IOUSBDeviceInterface::USBDeviceReEnumerate` 实现免管理员权限的设备重启。
+3. **分发**：Developer ID 签名 + 公证（notarization），并评估 App Sandbox 对 HID / 屏幕录制的影响。
+4. **Intel 构建**：当前 CI 仅产出 Apple Silicon（`macos-14`）；如需 x86_64 可增加 `x86_64-apple-darwin` 目标或使用 `macos-13` runner。

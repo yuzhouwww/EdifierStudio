@@ -2,7 +2,7 @@
 
 > **超轻量、免账号、模块化旗舰级漫步者桌面音箱控制台**（基于 **Tauri v2 + Rust + React/TypeScript**）  
 > Ultra-lightweight (~12 MB) native Windows acoustic & RGB controller for **EDIFIER R20** and extensible Edifier USB HID / BLE speakers — replacing the bloated 1.1 GB official TempoHub app.  
-> macOS 适配进行中（分支 `feat/macos-support`），支持范围与限制见 [docs/MACOS.md](docs/MACOS.md)。
+> macOS 适配进行中（分支 `feat/macos-support`，需要 macOS 13+），支持范围与限制见 [docs/MACOS.md](docs/MACOS.md)。
 
 [![Build Windows EXE](https://img.shields.io/badge/Build-GitHub%20Actions%20Windows%20x64-amber?style=flat-square)](#编译与下载)
 [![Build macOS App](https://img.shields.io/badge/Build-GitHub%20Actions-macOS%20arm64-lightgrey?style=flat-square)](#编译与下载)
@@ -89,7 +89,7 @@ Edifier Studio 采用 **Transport 抽象层 (`UsbHid` / 预留 `BleGatt`) + 声�
 | 屏幕光同步（CoreGraphics，需「屏幕录制」权限） | ✅ |
 | 歌曲封面取色（MediaRemote，失败自动回退） | ✅ |
 | 场景联动（NSWorkspace 前台应用匹配） | ✅ |
-| 音乐律动（系统音频回环） | ⏳ 后续接入 ScreenCaptureKit / Core Audio |
+| 音乐律动（ScreenCaptureKit 系统音频回环 + FFT） | ✅（需「屏幕录制」权限，macOS 13+） |
 | 电脑音效增强（Equalizer APO）、动态等响度 | ❌ 仅 Windows（macOS 用硬件 EQ 替代） |
 | USB 软重置 | ⚠️ 降级为断开重连 HID 句柄 |
 
@@ -104,7 +104,7 @@ Edifier Studio 采用 **Transport 抽象层 (`UsbHid` / 预留 `BleGatt`) + 声�
 - 推送 `v*` 标签（如 `git tag v1.0.0 && git push --tags`）会自动创建 GitHub Release 并附带上述二进制文件。
 
 ### 方式二：本地构建
-Windows 需要 Node.js 20+、Rust Stable 工具链与 Windows WebView2 Runtime（Windows 10/11 默认内置）；macOS 需要 Xcode Command Line Tools 与 macOS 11+：
+Windows 需要 Node.js 20+、Rust Stable 工具链与 Windows WebView2 Runtime（Windows 10/11 默认内置）；macOS 需要 Xcode Command Line Tools 与 macOS 13+：
 ```bash
 npm install
 npm run build

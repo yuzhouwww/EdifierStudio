@@ -509,8 +509,8 @@ fn get_platform_info() -> PlatformInfo {
         os: std::env::consts::OS.to_string(),
         // Equalizer APO system audio engine is Windows-only.
         supports_pc_dsp: cfg!(target_os = "windows"),
-        // macOS system audio loopback capture is not implemented yet.
-        supports_music_rhythm: cfg!(target_os = "windows"),
+        // Windows: WASAPI loopback; macOS: ScreenCaptureKit system audio capture (needs Screen Recording permission).
+        supports_music_rhythm: cfg!(any(target_os = "windows", target_os = "macos")),
         supports_ambilight: cfg!(any(target_os = "windows", target_os = "macos")),
         supports_media_color: cfg!(any(target_os = "windows", target_os = "macos")),
         // Real USB re-enumeration (pnputil) is Windows-only; other platforms reopen the HID handle.

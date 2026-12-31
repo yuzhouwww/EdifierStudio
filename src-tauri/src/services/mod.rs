@@ -14,6 +14,8 @@ pub mod auto_profile;
 pub mod connection_guard;
 pub mod lighting_engine;
 pub mod loudness;
+#[cfg(target_os = "macos")]
+pub mod macos_audio;
 pub mod media_color;
 pub mod music_rhythm;
 

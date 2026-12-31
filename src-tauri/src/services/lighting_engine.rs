@@ -261,7 +261,11 @@ pub fn run_loop(
     let mut last_fallback_check = Instant::now() - Duration::from_secs(10);
     #[cfg(target_os = "windows")]
     let mut last_seen_default_ep: Option<String> = current_default_render_endpoint_id();
-    let mut wasapi_err_msg: Option<String> = None;
+    let mut capture_err_msg: Option<String> = None;
+
+    // macOS ScreenCaptureKit system audio loopback (Music Rhythm). Created while the loop runs.
+    #[cfg(target_os = "macos")]
+    let mut mac_audio: Option<crate::services::macos_audio::SystemAudioCapture> = None;
 
     let mut screen_sampler: Option<ScreenSampler> = None;
     let mut last_screen_sample = Instant::now() - Duration::from_secs(10);
@@ -340,10 +344,10 @@ pub fn run_loop(
                         Ok(cap) => {
                             last_seen_default_ep = Some(cap.endpoint_id.clone());
                             wasapi = Some(cap);
-                            wasapi_err_msg = None;
+                            capture_err_msg = None;
                         }
                         Err(e) => {
-                            wasapi_err_msg = Some(format!("音频回环初始化失败: {e}"));
+                            capture_err_msg = Some(format!("音频回环初始化失败: {e}"));
                         }
                     }
                 }
@@ -362,7 +366,41 @@ pub fn run_loop(
                 }
             } else if wasapi.is_some() {
                 wasapi = None;
-                wasapi_err_msg = None;
+                capture_err_msg = None;
+            }
+        }
+
+        // 1b. macOS: ScreenCaptureKit audio-only capture of system output (needs Screen Recording permission).
+        #[cfg(target_os = "macos")]
+        {
+            if want_rhythm {
+                if mac_audio.is_none() && last_wasapi_retry.elapsed() >= Duration::from_secs(1) {
+                    last_wasapi_retry = Instant::now();
+                    match crate::services::macos_audio::SystemAudioCapture::open() {
+                        Ok(cap) => {
+                            mac_audio = Some(cap);
+                            capture_err_msg = None;
+                        }
+                        Err(e) => {
+                            capture_err_msg = Some(format!("系统音频回环初始化失败: {e}"));
+                        }
+                    }
+                }
+                if let Some(cap) = mac_audio.as_ref() {
+                    match cap.drain_into(&mut ring, &mut ring_pos) {
+                        Ok(true) => last_audio_at = Instant::now(),
+                        Ok(false) => {}
+                        Err(()) => {
+                            mac_audio = None;
+                            agc_peak = 0.012;
+                            ring.fill(0.0);
+                            last_wasapi_retry = Instant::now() - Duration::from_secs(1);
+                        }
+                    }
+                }
+            } else if mac_audio.is_some() {
+                mac_audio = None;
+                capture_err_msg = None;
             }
         }
 
@@ -430,7 +468,12 @@ pub fn run_loop(
             .as_ref()
             .map(|c| (c.sample_rate, c.channels))
             .unwrap_or((48000, 2));
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "macos")]
+        let audio_info = mac_audio
+            .as_ref()
+            .map(|c| (c.sample_rate(), c.channels()))
+            .unwrap_or((48000, 2));
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         let audio_info = (48000u32, 2u16);
 
         if want_rhythm {
@@ -585,7 +628,7 @@ pub fn run_loop(
             + (out_rgb[2] as i16 - last_sent_rgb[2] as i16).abs()
             + (target_bright as i16 - last_sent_bright as i16).abs();
 
-        let mut status_text = if let Some(err) = &wasapi_err_msg {
+        let mut status_text = if let Some(err) = &capture_err_msg {
             err.clone()
         } else if has_recent_audio {
             let src_label = match color_source {
@@ -616,6 +659,12 @@ pub fn run_loop(
                             #[cfg(target_os = "windows")]
                             if want_rhythm {
                                 wasapi = None;
+                                agc_peak = 0.012;
+                                last_wasapi_retry = Instant::now() - Duration::from_secs(10);
+                            }
+                            #[cfg(target_os = "macos")]
+                            if want_rhythm {
+                                mac_audio = None;
                                 agc_peak = 0.012;
                                 last_wasapi_retry = Instant::now() - Duration::from_secs(10);
                             }
