@@ -688,6 +688,26 @@ pub fn run() {
             preview_dsp_config,
             get_platform_info,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Edifier Studio");
+        .build(tauri::generate_context!())
+        .expect("error while building Edifier Studio")
+        .run(|app_handle, event| {
+            // macOS: clicking the Dock icon (or reactivating the app) fires `Reopen`.
+            // When "minimize to tray" is on the main window is only hidden, so bring it back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } = event
+            {
+                if !has_visible_windows {
+                    if let Some(w) = app_handle.get_webview_window("main") {
+                        let _ = w.show();
+                        let _ = w.unminimize();
+                        let _ = w.set_focus();
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app_handle, event);
+        });
 }
