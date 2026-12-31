@@ -763,20 +763,72 @@ impl DeviceManager {
     }
 
     pub fn set_prompt_tone(&mut self, enabled: bool) -> Result<(), String> {
-        let cap = {
+        let (supported, query_cmd, set_cmd, table_id) = {
             let (profile, _) = self.ensure_transport()?;
-            profile.capabilities.prompt_tone.clone()
+            let cap = &profile.capabilities.prompt_tone;
+            (cap.supported, cap.query_cmd, cap.set_cmd, cap.table_id)
         };
-        if !cap.supported {
+        if !supported {
             return Err("当前设备不支持提示音设置".to_string());
         }
-        // Live-verified on R20: 0x87 takes 2 bytes [table_id(0x02), enabled(0x00|0x01)].
         let val = if enabled { 0x01 } else { 0x00 };
-        let _ = self.send_with_reconnect(cap.set_cmd, &[cap.table_id, val], 300)?;
-        if let Some(snap) = self.last_snapshot.as_mut() {
-            snap.prompt_tone_enabled = enabled;
+
+        // Probe-verified on R20: 0x87 takes 3 bytes [table_id(0x02), field(0x01), enabled].
+        // A 2-byte payload is echoed back by the MCU but never applied (silent no-op), and the
+        // 0x86 read-back still shows the old state — so always verify after writing.
+        let candidates: [Vec<u8>; 2] = [vec![table_id, 0x01, val], vec![table_id, val]];
+        let mut last_err = String::from("蓝牙连接提示音设置失败");
+        for payload in candidates {
+            match self.send_with_reconnect(set_cmd, &payload, 300) {
+                Ok(_) => {}
+                Err(e) => {
+                    last_err = e;
+                    continue;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(120));
+            match self.wait_for_prompt_tone(query_cmd, enabled) {
+                Ok(()) => {
+                    if let Some(snap) = self.last_snapshot.as_mut() {
+                        snap.prompt_tone_enabled = enabled;
+                    }
+                    return Ok(());
+                }
+                Err(e) => last_err = e,
+            }
         }
-        Ok(())
+        Err(last_err)
+    }
+
+    fn query_prompt_tone(&mut self, query_cmd: u8) -> Option<bool> {
+        self.ensure_transport().ok()?;
+        let transport = self.transport.as_mut()?;
+        transport
+            .send_and_recv(query_cmd, &[], 250)
+            .ok()
+            .and_then(|p| p.payload.last().copied())
+            .map(|v| v != 0)
+    }
+
+    fn wait_for_prompt_tone(&mut self, query_cmd: u8, expected: bool) -> Result<(), String> {
+        let mut last_seen: Option<bool> = None;
+        for attempt in 0..3 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            match self.query_prompt_tone(query_cmd) {
+                Some(cur) if cur == expected => return Ok(()),
+                Some(cur) => last_seen = Some(cur),
+                None => {}
+            }
+        }
+        Err(match last_seen {
+            Some(cur) => format!(
+                "音箱未确认提示音切换（当前仍为{}）",
+                if cur { "开启" } else { "关闭" }
+            ),
+            None => "切换后无法读取音箱提示音状态".to_string(),
+        })
     }
 
     pub fn set_timed_shutdown(&mut self, minutes: u8) -> Result<(), String> {
