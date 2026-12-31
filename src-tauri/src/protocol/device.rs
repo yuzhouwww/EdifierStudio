@@ -91,6 +91,15 @@ impl DeviceManager {
     }
 
     pub fn connect(&mut self, profile_id: Option<&str>) -> Result<DeviceSnapshot, String> {
+        // Release any existing HID handle before opening a new one. macOS IOKit refuses a
+        // second open of the same device with kIOReturnExclusiveAccess (0xE00002C5), which
+        // is what "重新检测设备" hit when the old transport was still alive.
+        let had_transport = self.transport.take().is_some();
+        if had_transport {
+            // Give IOHIDDeviceClose a moment to release the interface before re-opening it.
+            std::thread::sleep(Duration::from_millis(60));
+        }
+
         let discovered = self.scan_devices();
         let target = if let Some(pid) = profile_id {
             discovered.into_iter().find(|d| d.profile_id == pid)
