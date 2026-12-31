@@ -54,7 +54,15 @@ macOS 专属配置在 `src-tauri/tauri.macos.conf.json`（Tauri 会按平台自�
 - 窗口使用 `titleBarStyle: "Overlay"` + `hiddenTitle: true`，保留原生红黄绿交通灯，前端 `TitleBar` 仅预留 78px 左侧空间并负责拖拽；
 - 打包目标为 `app` + `dmg`，图标使用 `icons/icon.icns`（由 256px 源图生成，后续可替换为 1024px 设计稿）。
 
-本地构建的 `.app` 未签名 / 未公证：首次打开需右键 →「打开」，或执行
+本地构建默认会被 Tauri 以临时签名（ad-hoc）处理，每次重新编译后二进制的 CDHash 都会变化，macOS TCC 会把新构建当成一个全新的 App，导致「屏幕录制 / 系统音频」授权失效并每次重建后重复弹窗。本地部署时用固定的 Apple Development 证书重签即可让授权跨构建保留：
+
+```bash
+codesign --force --sign "Apple Development: Yu Zhou (X4687BJUB4)" \
+  --identifier "com.edifierstudio.app" --timestamp=none \
+  "src-tauri/target/release/bundle/macos/Edifier Studio.app"
+```
+
+改用稳定证书后的第一次启动仍需在「系统设置 → 隐私与安全性 → 屏幕与系统录音」里允许一次；之后只要证书与 Bundle ID 不变，重建不会再弹。CI 产物没有本地证书，对外分发仍需 Developer ID 签名与公证，否则首次打开需右键 →「打开」，或执行
 `xattr -dr com.apple.quarantine "/Applications/Edifier Studio.app"`。
 
 ## 排查：设备信息错乱 / 名称乱码 / 固件 unknown
